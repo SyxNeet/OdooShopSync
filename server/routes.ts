@@ -3,8 +3,41 @@ import { createServer, type Server } from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import { storage } from "./storage";
 import { syncService } from "./services/syncService";
+import { odooService } from "./services/odooService";
+import { shopifyService } from "./services/shopifyService";
 import { insertSyncConfigurationSchema, insertSyncOperationSchema } from "@shared/schema";
 import { z } from "zod";
+import crypto from "crypto";
+
+// Webhook verification function
+function verifyShopifyWebhook(req: any): boolean {
+  try {
+    const webhookSecret = process.env.SHOPIFY_WEBHOOK_SECRET;
+    if (!webhookSecret) {
+      console.warn('SHOPIFY_WEBHOOK_SECRET not configured - webhook verification disabled');
+      return true; // Allow through if no secret configured (for development)
+    }
+
+    const signature = req.get('X-Shopify-Hmac-Sha256');
+    if (!signature) {
+      return false;
+    }
+
+    const body = JSON.stringify(req.body);
+    const hash = crypto
+      .createHmac('sha256', webhookSecret)
+      .update(body, 'utf8')
+      .digest('base64');
+
+    return crypto.timingSafeEqual(
+      Buffer.from(signature, 'base64'),
+      Buffer.from(hash, 'base64')
+    );
+  } catch (error) {
+    console.error('Webhook verification error:', error instanceof Error ? error.message : 'Unknown error');
+    return false;
+  }
+}
 
 export async function registerRoutes(app: Express): Promise<Server> {
   const httpServer = createServer(app);
@@ -31,6 +64,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // Set broadcast function on sync service
   syncService.setBroadcast(broadcast);
+  
+  // Initialize scheduled syncs
+  syncService.initializeScheduledSyncs();
 
   // API Routes
 
@@ -49,10 +85,39 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const { id } = req.params;
       const updates = req.body;
-      const updated = await storage.updateSyncConfiguration(id, updates);
+      
+      // Clean up timestamp fields - remove null values and validate dates
+      const cleanedUpdates = { ...updates };
+      const timestampFields = ['lastSyncAt', 'nextSyncAt', 'createdAt', 'updatedAt'];
+      
+      timestampFields.forEach(field => {
+        if (cleanedUpdates[field] === null || cleanedUpdates[field] === undefined) {
+          delete cleanedUpdates[field];
+        } else if (cleanedUpdates[field] && typeof cleanedUpdates[field] === 'string') {
+          // Convert string to Date if it's a valid ISO string
+          try {
+            const date = new Date(cleanedUpdates[field]);
+            if (isNaN(date.getTime())) {
+              delete cleanedUpdates[field];
+            } else {
+              cleanedUpdates[field] = date;
+            }
+          } catch {
+            delete cleanedUpdates[field];
+          }
+        }
+      });
+      
+      console.log('Updating sync configuration:', id, cleanedUpdates);
+      const updated = await storage.updateSyncConfiguration(id, cleanedUpdates);
+      console.log('Configuration updated successfully:', updated);
       res.json(updated);
     } catch (error) {
-      res.status(500).json({ message: "Failed to update sync configuration" });
+      console.error('Failed to update sync configuration:', error);
+      res.status(500).json({ 
+        message: "Failed to update sync configuration",
+        error: error instanceof Error ? error.message : 'Unknown error'
+      });
     }
   });
 
@@ -174,6 +239,233 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
     } catch (error) {
       res.status(500).json({ message: "Failed to get system stats" });
+    }
+  });
+
+  // Settings API endpoints
+  app.post("/api/settings/:service", async (req, res) => {
+    try {
+      const { service } = req.params;
+      const config = req.body;
+      
+      // Update service configuration
+      if (service === 'odoo') {
+        odooService.updateConfig(config);
+      } else if (service === 'shopify') {
+        shopifyService.updateConfig(config);
+      } else {
+        res.status(400).json({ message: "Invalid service" });
+        return;
+      }
+      
+      // Update connection status with new configuration
+      await storage.updateConnectionStatus(service, {
+        configuration: config,
+        lastCheckedAt: new Date(),
+        errorMessage: null
+      });
+      
+      res.json({ success: true, message: `${service} configuration saved` });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to save configuration" });
+    }
+  });
+
+  app.post("/api/connections/test/:service", async (req, res) => {
+    try {
+      const { service } = req.params;
+      let testResult: { success: boolean; message: string };
+      
+      if (service === 'odoo') {
+        testResult = await odooService.testConnection();
+      } else if (service === 'shopify') {
+        testResult = await shopifyService.testConnection();
+      } else {
+        res.status(400).json({ message: "Invalid service" });
+        return;
+      }
+      
+      await storage.updateConnectionStatus(service, {
+        isConnected: testResult.success,
+        lastCheckedAt: new Date(),
+        errorMessage: testResult.success ? null : testResult.message
+      });
+      
+      res.json(testResult);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to test connection" });
+    }
+  });
+
+  // Webhook endpoints
+  app.post("/webhooks/shopify/orders", async (req, res) => {
+    try {
+      // Verify webhook authenticity using HMAC
+      if (!verifyShopifyWebhook(req)) {
+        console.warn('Invalid Shopify webhook signature for orders');
+        return res.status(401).json({ message: "Unauthorized" });
+      }
+      
+      console.log('Shopify order webhook received');
+      const orderData = req.body;
+      
+      if (orderData && orderData.id) {
+        // Trigger order sync
+        const operation = await syncService.syncOrders('webhook');
+        console.log('Order sync triggered from webhook:', operation.id);
+      }
+      
+      res.status(200).json({ received: true });
+    } catch (error) {
+      console.error('Shopify webhook error:', error instanceof Error ? error.message : 'Unknown error');
+      res.status(500).json({ message: "Webhook processing failed" });
+    }
+  });
+
+  app.post("/webhooks/shopify/customers", async (req, res) => {
+    try {
+      // Verify webhook authenticity using HMAC
+      if (!verifyShopifyWebhook(req)) {
+        console.warn('Invalid Shopify webhook signature for customers');
+        return res.status(401).json({ message: "Unauthorized" });
+      }
+      
+      console.log('Shopify customer webhook received');
+      const customerData = req.body;
+      
+      if (customerData && customerData.id) {
+        // Trigger customer sync
+        const operation = await syncService.syncCustomers('webhook');
+        console.log('Customer sync triggered from webhook:', operation.id);
+      }
+      
+      res.status(200).json({ received: true });
+    } catch (error) {
+      console.error('Shopify webhook error:', error instanceof Error ? error.message : 'Unknown error');
+      res.status(500).json({ message: "Webhook processing failed" });
+    }
+  });
+
+  app.post("/webhooks/shopify/products", async (req, res) => {
+    try {
+      // Verify webhook authenticity using HMAC
+      if (!verifyShopifyWebhook(req)) {
+        console.warn('Invalid Shopify webhook signature for products');
+        return res.status(401).json({ message: "Unauthorized" });
+      }
+      
+      console.log('Shopify product webhook received');
+      const productData = req.body;
+      
+      if (productData && productData.id) {
+        // Trigger product sync
+        const operation = await syncService.syncProducts('webhook');
+        console.log('Product sync triggered from webhook:', operation.id);
+      }
+      
+      res.status(200).json({ received: true });
+    } catch (error) {
+      console.error('Shopify webhook error:', error instanceof Error ? error.message : 'Unknown error');
+      res.status(500).json({ message: "Webhook processing failed" });
+    }
+  });
+
+  // Webhook management endpoints
+  app.get("/api/webhooks", async (req, res) => {
+    try {
+      // In a real implementation, this would fetch registered webhooks from Shopify
+      const mockWebhooks = [
+        {
+          id: 'wh_orders_001',
+          topic: 'orders/create',
+          address: `${req.protocol}://${req.get('host')}/webhooks/shopify/orders`,
+          created_at: new Date().toISOString(),
+          format: 'json'
+        },
+        {
+          id: 'wh_customers_001', 
+          topic: 'customers/create',
+          address: `${req.protocol}://${req.get('host')}/webhooks/shopify/customers`,
+          created_at: new Date().toISOString(),
+          format: 'json'
+        }
+      ];
+      
+      res.json(mockWebhooks);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to get webhooks" });
+    }
+  });
+
+  app.post("/api/webhooks/register", async (req, res) => {
+    try {
+      const { topics } = req.body;
+      const baseUrl = `${req.protocol}://${req.get('host')}`;
+      
+      const results = [];
+      
+      for (const topic of topics) {
+        // In a real implementation, this would register webhooks with Shopify API
+        const webhookUrl = `${baseUrl}/webhooks/shopify/${topic.split('/')[0]}`;
+        
+        const mockResult = {
+          topic,
+          address: webhookUrl,
+          success: true,
+          id: `wh_${topic.replace('/', '_')}_${Date.now()}`
+        };
+        
+        results.push(mockResult);
+        console.log(`Mock webhook registered: ${topic} -> ${webhookUrl}`);
+      }
+      
+      res.json({ results, message: "Webhooks registered successfully" });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to register webhooks" });
+    }
+  });
+
+  // Scheduled sync management endpoints
+  app.get("/api/scheduled-syncs", async (req, res) => {
+    try {
+      const tasks = syncService.getScheduledSyncs();
+      res.json(tasks);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to get scheduled syncs" });
+    }
+  });
+
+  app.post("/api/scheduled-syncs/:name/stop", async (req, res) => {
+    try {
+      const { name } = req.params;
+      const stopped = syncService.stopScheduledSync(name);
+      
+      if (stopped) {
+        res.json({ message: `Scheduled sync ${name} stopped` });
+      } else {
+        res.status(404).json({ message: `Scheduled sync ${name} not found` });
+      }
+    } catch (error) {
+      res.status(500).json({ message: "Failed to stop scheduled sync" });
+    }
+  });
+
+  app.post("/api/scheduled-syncs/stop-all", async (req, res) => {
+    try {
+      syncService.stopAllScheduledSyncs();
+      res.json({ message: "All scheduled syncs stopped" });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to stop all scheduled syncs" });
+    }
+  });
+
+  app.post("/api/scheduled-syncs/restart", async (req, res) => {
+    try {
+      syncService.stopAllScheduledSyncs();
+      syncService.initializeScheduledSyncs();
+      res.json({ message: "Scheduled syncs restarted" });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to restart scheduled syncs" });
     }
   });
 

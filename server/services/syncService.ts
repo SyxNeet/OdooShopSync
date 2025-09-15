@@ -2,12 +2,130 @@ import { storage } from "../storage";
 import { odooService } from "./odooService";
 import { shopifyService } from "./shopifyService";
 import type { SyncOperation, InsertSyncOperation, InsertSyncLog } from "@shared/schema";
+import * as cron from "node-cron";
 
 class SyncService {
   private broadcast?: (data: any) => void;
+  private cronJobs: Map<string, cron.ScheduledTask> = new Map();
 
   setBroadcast(broadcastFn: (data: any) => void) {
     this.broadcast = broadcastFn;
+  }
+
+  // Initialize scheduled sync tasks
+  initializeScheduledSyncs() {
+    // Schedule full sync every 6 hours (at 0, 6, 12, 18)
+    this.scheduleSync('full-sync', '0 */6 * * *', async () => {
+      console.log('Running scheduled full sync...');
+      await this.syncAll('scheduled');
+    });
+
+    // Schedule order sync every 30 minutes
+    this.scheduleSync('orders-sync', '*/30 * * * *', async () => {
+      console.log('Running scheduled orders sync...');
+      await this.syncOrders('scheduled');
+    });
+
+    // Schedule inventory sync every 2 hours
+    this.scheduleSync('inventory-sync', '0 */2 * * *', async () => {
+      console.log('Running scheduled inventory sync...');
+      await this.syncStock('scheduled');
+    });
+
+    // Schedule price sync daily at 3 AM
+    this.scheduleSync('prices-sync', '0 3 * * *', async () => {
+      console.log('Running scheduled prices sync...');
+      await this.syncPrices('scheduled');
+    });
+
+    console.log('Scheduled sync tasks initialized');
+  }
+
+  // Schedule a specific sync task
+  scheduleSync(name: string, cronPattern: string, syncFunction: () => Promise<void>) {
+    // Stop existing task if it exists
+    if (this.cronJobs.has(name)) {
+      this.cronJobs.get(name)?.stop();
+      this.cronJobs.delete(name);
+    }
+
+    // Create new scheduled task
+    const task = cron.schedule(cronPattern, async () => {
+      try {
+        await this.broadcastUpdate({ 
+          type: 'scheduled_sync_started', 
+          taskName: name,
+          timestamp: new Date()
+        });
+        
+        await syncFunction();
+        
+        await this.broadcastUpdate({ 
+          type: 'scheduled_sync_completed', 
+          taskName: name,
+          timestamp: new Date()
+        });
+      } catch (error) {
+        console.error(`Scheduled sync ${name} failed:`, error);
+        
+        await this.broadcastUpdate({ 
+          type: 'scheduled_sync_failed', 
+          taskName: name,
+          error: error instanceof Error ? error.message : 'Unknown error',
+          timestamp: new Date()
+        });
+      }
+    }, {
+      scheduled: true,
+      timezone: "UTC"
+    });
+
+    this.cronJobs.set(name, task);
+    console.log(`Scheduled sync task "${name}" with pattern "${cronPattern}"`);
+  }
+
+  // Get all scheduled sync tasks
+  getScheduledSyncs() {
+    const tasks = [];
+    for (const [name, task] of this.cronJobs.entries()) {
+      let nextDate = null;
+      try {
+        // node-cron uses nextDates(count) not nextDate()
+        const nextDates = task.nextDates(1);
+        if (nextDates && nextDates.length > 0) {
+          nextDate = nextDates[0].toISO(); // Convert to ISO string
+        }
+      } catch (error) {
+        console.warn(`Failed to get next date for task ${name}:`, error);
+      }
+      
+      tasks.push({
+        name,
+        running: task.getStatus() === 'scheduled',
+        nextDate
+      });
+    }
+    return tasks;
+  }
+
+  // Stop a scheduled sync task
+  stopScheduledSync(name: string) {
+    if (this.cronJobs.has(name)) {
+      this.cronJobs.get(name)?.stop();
+      this.cronJobs.delete(name);
+      console.log(`Stopped scheduled sync task: ${name}`);
+      return true;
+    }
+    return false;
+  }
+
+  // Stop all scheduled sync tasks
+  stopAllScheduledSyncs() {
+    for (const [name, task] of this.cronJobs.entries()) {
+      task.stop();
+      console.log(`Stopped scheduled sync task: ${name}`);
+    }
+    this.cronJobs.clear();
   }
 
   private async broadcastUpdate(data: any) {

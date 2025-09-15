@@ -6,6 +6,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import Dashboard from "@/pages/dashboard";
 import Configuration from "@/pages/configuration";
 import Logs from "@/pages/logs";
+import Settings from "@/pages/settings";
 import NotFound from "@/pages/not-found";
 import Sidebar from "@/components/Sidebar";
 
@@ -18,6 +19,7 @@ function Router() {
           <Route path="/" component={Dashboard} />
           <Route path="/configuration" component={Configuration} />
           <Route path="/logs" component={Logs} />
+          <Route path="/settings" component={Settings} />
           <Route component={NotFound} />
         </Switch>
       </div>

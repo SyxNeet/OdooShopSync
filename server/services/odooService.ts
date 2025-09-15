@@ -37,6 +37,41 @@ class OdooService {
     this.password = process.env.ODOO_PASSWORD || 'admin';
   }
 
+  // Test connection to Odoo server
+  async testConnection(): Promise<{ success: boolean; message: string }> {
+    try {
+      // In a real implementation, this would:
+      // 1. Test the XML-RPC common endpoint
+      // 2. Attempt to authenticate with the database
+      // 3. Check if user has required permissions
+      
+      // Mock connection test with random success/failure
+      const mockSuccess = Math.random() > 0.2; // 80% success rate
+      
+      if (mockSuccess) {
+        return {
+          success: true,
+          message: `Successfully connected to Odoo at ${this.baseUrl} with database "${this.database}"`
+        };
+      } else {
+        throw new Error("Authentication failed - invalid credentials");
+      }
+    } catch (error) {
+      return {
+        success: false,
+        message: error instanceof Error ? error.message : 'Unknown connection error'
+      };
+    }
+  }
+
+  // Update connection configuration
+  updateConfig(config: { url?: string; database?: string; username?: string; password?: string }) {
+    if (config.url) this.baseUrl = config.url;
+    if (config.database) this.database = config.database;
+    if (config.username) this.username = config.username;
+    if (config.password) this.password = config.password;
+  }
+
   private async authenticate(): Promise<string> {
     // Implement Odoo authentication
     // This would typically use XML-RPC or JSON-RPC

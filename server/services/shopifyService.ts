@@ -49,6 +49,35 @@ class ShopifyService {
     this.apiVersion = process.env.SHOPIFY_API_VERSION || '2023-10';
   }
 
+  // Test connection to Shopify store
+  async testConnection(): Promise<{ success: boolean; message: string }> {
+    try {
+      // Test connection by fetching shop info
+      const shopInfo = await this.request('/shop.json');
+      
+      if (shopInfo.shop) {
+        return {
+          success: true,
+          message: `Successfully connected to Shopify store: ${shopInfo.shop.name} (${shopInfo.shop.domain})`
+        };
+      } else {
+        throw new Error("Failed to retrieve shop information");
+      }
+    } catch (error) {
+      return {
+        success: false,
+        message: error instanceof Error ? error.message : 'Unknown connection error'
+      };
+    }
+  }
+
+  // Update connection configuration
+  updateConfig(config: { shopUrl?: string; accessToken?: string; apiVersion?: string }) {
+    if (config.shopUrl) this.baseUrl = config.shopUrl;
+    if (config.accessToken) this.accessToken = config.accessToken;
+    if (config.apiVersion) this.apiVersion = config.apiVersion;
+  }
+
   private async request(endpoint: string, method: string = 'GET', data?: any): Promise<any> {
     const url = `${this.baseUrl}/admin/api/${this.apiVersion}${endpoint}`;
     

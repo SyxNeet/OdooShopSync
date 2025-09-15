@@ -125,7 +125,34 @@ export class DatabaseStorage implements IStorage {
 
   // Connection status methods
   async getConnectionStatus(): Promise<ConnectionStatus[]> {
-    return await db.select().from(connectionStatus);
+    const statuses = await db.select().from(connectionStatus);
+    // Filter out sensitive configuration data before returning
+    return statuses.map(status => ({
+      ...status,
+      configuration: status.configuration ? this.filterSensitiveConfig(status.configuration) : null
+    }));
+  }
+
+  private filterSensitiveConfig(config: any): any {
+    if (!config || typeof config !== 'object') return config;
+    
+    const filtered = { ...config };
+    
+    // Remove sensitive fields that might contain credentials
+    const sensitiveFields = [
+      'password', 'secret', 'token', 'key', 'credential',
+      'apiKey', 'api_key', 'accessToken', 'access_token',
+      'privateKey', 'private_key', 'webhookSecret', 'webhook_secret',
+      'clientSecret', 'client_secret', 'authToken', 'auth_token'
+    ];
+    
+    sensitiveFields.forEach(field => {
+      if (filtered[field]) {
+        filtered[field] = '***';
+      }
+    });
+    
+    return filtered;
   }
 
   async updateConnectionStatus(service: string, status: Partial<ConnectionStatus>): Promise<ConnectionStatus> {
