@@ -1,0 +1,179 @@
+import { 
+  users, syncConfigurations, syncOperations, syncLogs, connectionStatus, systemStats,
+  type User, type InsertUser, type SyncConfiguration, type InsertSyncConfiguration,
+  type SyncOperation, type InsertSyncOperation, type SyncLog, type InsertSyncLog,
+  type ConnectionStatus, type InsertConnectionStatus, type SystemStats, type InsertSystemStats
+} from "@shared/schema";
+import { db } from "./db";
+import { eq, desc, and, gte, lte } from "drizzle-orm";
+
+export interface IStorage {
+  // User methods
+  getUser(id: string): Promise<User | undefined>;
+  getUserByUsername(username: string): Promise<User | undefined>;
+  createUser(user: InsertUser): Promise<User>;
+
+  // Sync configuration methods
+  getSyncConfigurations(): Promise<SyncConfiguration[]>;
+  getSyncConfiguration(entityType: string): Promise<SyncConfiguration | undefined>;
+  updateSyncConfiguration(id: string, config: Partial<SyncConfiguration>): Promise<SyncConfiguration>;
+  createSyncConfiguration(config: InsertSyncConfiguration): Promise<SyncConfiguration>;
+
+  // Sync operation methods
+  getSyncOperations(limit?: number): Promise<SyncOperation[]>;
+  getSyncOperation(id: string): Promise<SyncOperation | undefined>;
+  createSyncOperation(operation: InsertSyncOperation): Promise<SyncOperation>;
+  updateSyncOperation(id: string, updates: Partial<SyncOperation>): Promise<SyncOperation>;
+
+  // Sync log methods
+  getSyncLogs(operationId?: string, limit?: number): Promise<SyncLog[]>;
+  createSyncLog(log: InsertSyncLog): Promise<SyncLog>;
+
+  // Connection status methods
+  getConnectionStatus(): Promise<ConnectionStatus[]>;
+  updateConnectionStatus(service: string, status: Partial<ConnectionStatus>): Promise<ConnectionStatus>;
+
+  // System stats methods
+  getSystemStats(): Promise<SystemStats | undefined>;
+  updateSystemStats(stats: Partial<SystemStats>): Promise<SystemStats>;
+}
+
+export class DatabaseStorage implements IStorage {
+  // User methods
+  async getUser(id: string): Promise<User | undefined> {
+    const [user] = await db.select().from(users).where(eq(users.id, id));
+    return user || undefined;
+  }
+
+  async getUserByUsername(username: string): Promise<User | undefined> {
+    const [user] = await db.select().from(users).where(eq(users.username, username));
+    return user || undefined;
+  }
+
+  async createUser(insertUser: InsertUser): Promise<User> {
+    const [user] = await db.insert(users).values(insertUser).returning();
+    return user;
+  }
+
+  // Sync configuration methods
+  async getSyncConfigurations(): Promise<SyncConfiguration[]> {
+    return await db.select().from(syncConfigurations);
+  }
+
+  async getSyncConfiguration(entityType: string): Promise<SyncConfiguration | undefined> {
+    const [config] = await db.select().from(syncConfigurations)
+      .where(eq(syncConfigurations.entityType, entityType as any));
+    return config || undefined;
+  }
+
+  async updateSyncConfiguration(id: string, config: Partial<SyncConfiguration>): Promise<SyncConfiguration> {
+    const [updated] = await db.update(syncConfigurations)
+      .set({ ...config, updatedAt: new Date() })
+      .where(eq(syncConfigurations.id, id))
+      .returning();
+    return updated;
+  }
+
+  async createSyncConfiguration(config: InsertSyncConfiguration): Promise<SyncConfiguration> {
+    const [created] = await db.insert(syncConfigurations).values(config).returning();
+    return created;
+  }
+
+  // Sync operation methods
+  async getSyncOperations(limit: number = 50): Promise<SyncOperation[]> {
+    return await db.select().from(syncOperations)
+      .orderBy(desc(syncOperations.createdAt))
+      .limit(limit);
+  }
+
+  async getSyncOperation(id: string): Promise<SyncOperation | undefined> {
+    const [operation] = await db.select().from(syncOperations)
+      .where(eq(syncOperations.id, id));
+    return operation || undefined;
+  }
+
+  async createSyncOperation(operation: InsertSyncOperation): Promise<SyncOperation> {
+    const [created] = await db.insert(syncOperations).values(operation).returning();
+    return created;
+  }
+
+  async updateSyncOperation(id: string, updates: Partial<SyncOperation>): Promise<SyncOperation> {
+    const [updated] = await db.update(syncOperations)
+      .set(updates)
+      .where(eq(syncOperations.id, id))
+      .returning();
+    return updated;
+  }
+
+  // Sync log methods
+  async getSyncLogs(operationId?: string, limit: number = 100): Promise<SyncLog[]> {
+    const query = db.select().from(syncLogs);
+    
+    if (operationId) {
+      return await query.where(eq(syncLogs.operationId, operationId))
+        .orderBy(desc(syncLogs.createdAt))
+        .limit(limit);
+    }
+    
+    return await query.orderBy(desc(syncLogs.createdAt)).limit(limit);
+  }
+
+  async createSyncLog(log: InsertSyncLog): Promise<SyncLog> {
+    const [created] = await db.insert(syncLogs).values(log).returning();
+    return created;
+  }
+
+  // Connection status methods
+  async getConnectionStatus(): Promise<ConnectionStatus[]> {
+    return await db.select().from(connectionStatus);
+  }
+
+  async updateConnectionStatus(service: string, status: Partial<ConnectionStatus>): Promise<ConnectionStatus> {
+    const existing = await db.select().from(connectionStatus)
+      .where(eq(connectionStatus.service, service));
+    
+    if (existing.length > 0) {
+      const [updated] = await db.update(connectionStatus)
+        .set({ ...status, updatedAt: new Date() })
+        .where(eq(connectionStatus.service, service))
+        .returning();
+      return updated;
+    } else {
+      const [created] = await db.insert(connectionStatus)
+        .values({ service, ...status, updatedAt: new Date() })
+        .returning();
+      return created;
+    }
+  }
+
+  // System stats methods
+  async getSystemStats(): Promise<SystemStats | undefined> {
+    const [stats] = await db.select().from(systemStats)
+      .orderBy(desc(systemStats.date))
+      .limit(1);
+    return stats || undefined;
+  }
+
+  async updateSystemStats(stats: Partial<SystemStats>): Promise<SystemStats> {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    
+    const existing = await db.select().from(systemStats)
+      .where(gte(systemStats.date, today));
+    
+    if (existing.length > 0) {
+      const [updated] = await db.update(systemStats)
+        .set(stats)
+        .where(eq(systemStats.id, existing[0].id))
+        .returning();
+      return updated;
+    } else {
+      const [created] = await db.insert(systemStats)
+        .values({ ...stats, date: new Date() })
+        .returning();
+      return created;
+    }
+  }
+}
+
+export const storage = new DatabaseStorage();
