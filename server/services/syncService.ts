@@ -16,33 +16,190 @@ class SyncService {
     this.broadcast = broadcastFn;
   }
 
-  // Initialize scheduled sync tasks
-  initializeScheduledSyncs() {
-    // Schedule full sync every 6 hours (at 0, 6, 12, 18)
-    this.scheduleSync('full-sync', '0 */6 * * *', async () => {
-      console.log('Running scheduled full sync...');
-      await this.syncAll('scheduled');
+  // Convert minutes to cron pattern (supports 15/30 min intervals as per SRS)
+  private minutesToCronPattern(minutes: number): string {
+    if (minutes <= 0) return '0 0 1 1 0'; // Never run (invalid date)
+    
+    // Handle standard intervals as per SRS requirements
+    if (minutes === 15) return '*/15 * * * *';  // Every 15 minutes
+    if (minutes === 30) return '*/30 * * * *';  // Every 30 minutes
+    if (minutes === 60) return '0 * * * *';     // Every hour
+    if (minutes === 120) return '0 */2 * * *';  // Every 2 hours
+    if (minutes === 360) return '0 */6 * * *';  // Every 6 hours
+    if (minutes === 1440) return '0 3 * * *';  // Daily at 3 AM
+    
+    // For other intervals, use minute-based pattern
+    if (minutes < 60) {
+      return `*/${minutes} * * * *`;
+    } else if (minutes < 1440) {
+      const hours = Math.floor(minutes / 60);
+      return `0 */${hours} * * *`;
+    } else {
+      const days = Math.floor(minutes / 1440);
+      return `0 3 */${days} * *`;
+    }
+  }
+
+  // Initialize scheduled sync tasks from database configurations
+  async initializeScheduledSyncs() {
+    try {
+      // Clear existing scheduled tasks
+      this.stopAllScheduledSyncs();
+
+      // Get all sync configurations from database
+      const configurations = await storage.getSyncConfigurations();
+      
+      // Filter enabled automatic configurations
+      const enabledConfigs = configurations.filter(config => 
+        config.isEnabled && config.isAutomatic && config.scheduleInterval
+      );
+
+      console.log(`Found ${enabledConfigs.length} enabled sync configurations`);
+
+      // Schedule each enabled configuration
+      for (const config of enabledConfigs) {
+        await this.scheduleEntitySync(config);
+      }
+
+      // Always schedule a fallback full sync if no configurations are set
+      if (enabledConfigs.length === 0) {
+        console.log('No enabled sync configurations found, scheduling fallback full sync');
+        this.scheduleSync('fallback-full-sync', '0 */6 * * *', async () => {
+          console.log('Running fallback scheduled full sync...');
+          await this.syncAll('scheduled');
+        });
+      }
+
+      console.log('Scheduled sync tasks initialized from database configurations');
+    } catch (error) {
+      console.error('Failed to initialize scheduled syncs from database:', error);
+      // Fallback to default schedules if database fails
+      this.initializeFallbackSchedules();
+    }
+  }
+
+  // Schedule sync for a specific entity configuration
+  private async scheduleEntitySync(config: any) {
+    const { entityType, scheduleInterval } = config;
+    const cronPattern = this.minutesToCronPattern(scheduleInterval);
+    const taskName = `${entityType}-sync`;
+
+    console.log(`Scheduling ${entityType} sync every ${scheduleInterval} minutes (${cronPattern})`);
+
+    this.scheduleSync(taskName, cronPattern, async () => {
+      console.log(`Running scheduled ${entityType} sync...`);
+      
+      switch (entityType) {
+        case 'orders':
+          await this.syncOrders('scheduled');
+          break;
+        case 'products':
+          await this.syncProducts('scheduled');
+          break;
+        case 'stock':
+          await this.syncStock('scheduled');
+          break;
+        case 'customers':
+          await this.syncCustomers('scheduled');
+          break;
+        case 'prices':
+          await this.syncPrices('scheduled');
+          break;
+        default:
+          console.warn(`Unknown entity type for sync: ${entityType}`);
+      }
     });
 
-    // Schedule order sync every 30 minutes
+    // Update nextSyncAt in database
+    const nextSync = new Date(Date.now() + scheduleInterval * 60 * 1000);
+    await storage.updateSyncConfiguration(config.id, { nextSyncAt: nextSync });
+  }
+
+  // Fallback to hard-coded schedules if database fails
+  private initializeFallbackSchedules() {
+    console.log('Initializing fallback sync schedules...');
+    
+    // Schedule order sync every 30 minutes (default)
     this.scheduleSync('orders-sync', '*/30 * * * *', async () => {
-      console.log('Running scheduled orders sync...');
+      console.log('Running fallback scheduled orders sync...');
       await this.syncOrders('scheduled');
     });
 
-    // Schedule inventory sync every 2 hours
-    this.scheduleSync('inventory-sync', '0 */2 * * *', async () => {
-      console.log('Running scheduled inventory sync...');
-      await this.syncStock('scheduled');
+    // Schedule full sync every 6 hours (fallback)
+    this.scheduleSync('full-sync', '0 */6 * * *', async () => {
+      console.log('Running fallback scheduled full sync...');
+      await this.syncAll('scheduled');
     });
 
-    // Schedule price sync daily at 3 AM
-    this.scheduleSync('prices-sync', '0 3 * * *', async () => {
-      console.log('Running scheduled prices sync...');
-      await this.syncPrices('scheduled');
-    });
+    console.log('Fallback sync schedules initialized');
+  }
 
-    console.log('Scheduled sync tasks initialized');
+  // Reload sync schedules when configuration changes
+  async reloadSyncSchedules() {
+    console.log('Reloading sync schedules from database configurations...');
+    await this.initializeScheduledSyncs();
+  }
+
+  // Update a specific sync configuration and reload schedules
+  async updateSyncSchedule(entityType: string, scheduleInterval: number, isAutomatic: boolean = true) {
+    try {
+      // Get existing configuration
+      let config = await storage.getSyncConfiguration(entityType);
+      
+      if (config) {
+        // Update existing configuration
+        await storage.updateSyncConfiguration(config.id, {
+          scheduleInterval,
+          isAutomatic,
+          isEnabled: true,
+          updatedAt: new Date()
+        });
+        console.log(`Updated sync schedule for ${entityType}: ${scheduleInterval} minutes`);
+      } else {
+        // Create new configuration
+        await storage.createSyncConfiguration({
+          entityType: entityType as any,
+          direction: 'bidirectional',
+          scheduleInterval,
+          isAutomatic,
+          isEnabled: true
+        });
+        console.log(`Created new sync schedule for ${entityType}: ${scheduleInterval} minutes`);
+      }
+
+      // Reload all schedules to apply changes
+      await this.reloadSyncSchedules();
+      
+      return true;
+    } catch (error) {
+      console.error(`Failed to update sync schedule for ${entityType}:`, error);
+      return false;
+    }
+  }
+
+  // Enable/disable sync for a specific entity
+  async toggleSyncEnabled(entityType: string, enabled: boolean) {
+    try {
+      const config = await storage.getSyncConfiguration(entityType);
+      
+      if (config) {
+        await storage.updateSyncConfiguration(config.id, {
+          isEnabled: enabled,
+          updatedAt: new Date()
+        });
+        console.log(`${enabled ? 'Enabled' : 'Disabled'} sync for ${entityType}`);
+        
+        // Reload schedules to apply changes
+        await this.reloadSyncSchedules();
+        return true;
+      } else {
+        console.warn(`No sync configuration found for ${entityType}`);
+        return false;
+      }
+    } catch (error) {
+      console.error(`Failed to toggle sync for ${entityType}:`, error);
+      return false;
+    }
   }
 
   // Schedule a specific sync task

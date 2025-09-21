@@ -227,6 +227,117 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // ===== SYNC SCHEDULE MANAGEMENT API (SRS: configurable 15/30 min intervals) =====
+  
+  // Update sync schedule for a specific entity
+  app.put("/api/sync/schedules/:entityType", async (req, res) => {
+    try {
+      const { entityType } = req.params;
+      const { scheduleInterval, isAutomatic = true } = req.body;
+
+      if (!scheduleInterval || scheduleInterval <= 0) {
+        return res.status(400).json({ 
+          message: "scheduleInterval must be a positive number (in minutes)" 
+        });
+      }
+
+      const success = await syncService.updateSyncSchedule(entityType, scheduleInterval, isAutomatic);
+      
+      if (success) {
+        res.json({ 
+          message: `Sync schedule updated for ${entityType}`,
+          entityType,
+          scheduleInterval,
+          isAutomatic 
+        });
+      } else {
+        res.status(500).json({ message: `Failed to update sync schedule for ${entityType}` });
+      }
+    } catch (error) {
+      console.error('Failed to update sync schedule:', error);
+      res.status(500).json({ 
+        message: "Failed to update sync schedule",
+        error: error instanceof Error ? error.message : 'Unknown error'
+      });
+    }
+  });
+
+  // Toggle sync enabled/disabled for a specific entity
+  app.post("/api/sync/schedules/:entityType/toggle", async (req, res) => {
+    try {
+      const { entityType } = req.params;
+      const { enabled } = req.body;
+
+      if (typeof enabled !== 'boolean') {
+        return res.status(400).json({ 
+          message: "enabled must be a boolean value" 
+        });
+      }
+
+      const success = await syncService.toggleSyncEnabled(entityType, enabled);
+      
+      if (success) {
+        res.json({ 
+          message: `Sync ${enabled ? 'enabled' : 'disabled'} for ${entityType}`,
+          entityType,
+          enabled 
+        });
+      } else {
+        res.status(500).json({ message: `Failed to toggle sync for ${entityType}` });
+      }
+    } catch (error) {
+      console.error('Failed to toggle sync:', error);
+      res.status(500).json({ 
+        message: "Failed to toggle sync",
+        error: error instanceof Error ? error.message : 'Unknown error'
+      });
+    }
+  });
+
+  // Reload all sync schedules from database configurations
+  app.post("/api/sync/schedules/reload", async (req, res) => {
+    try {
+      await syncService.reloadSyncSchedules();
+      res.json({ 
+        message: "Sync schedules reloaded successfully",
+        timestamp: new Date().toISOString()
+      });
+    } catch (error) {
+      console.error('Failed to reload sync schedules:', error);
+      res.status(500).json({ 
+        message: "Failed to reload sync schedules",
+        error: error instanceof Error ? error.message : 'Unknown error'
+      });
+    }
+  });
+
+  // Get current scheduled sync status
+  app.get("/api/sync/schedules/status", async (req, res) => {
+    try {
+      const scheduledSyncs = syncService.getScheduledSyncs();
+      const configurations = await storage.getSyncConfigurations();
+      
+      res.json({
+        scheduledTasks: scheduledSyncs,
+        configurations: configurations.map(config => ({
+          id: config.id,
+          entityType: config.entityType,
+          scheduleInterval: config.scheduleInterval,
+          isEnabled: config.isEnabled,
+          isAutomatic: config.isAutomatic,
+          lastSyncAt: config.lastSyncAt,
+          nextSyncAt: config.nextSyncAt
+        }))
+      });
+    } catch (error) {
+      console.error('Failed to get sync schedules status:', error);
+      res.status(500).json({ 
+        message: "Failed to get sync schedules status",
+        error: error instanceof Error ? error.message : 'Unknown error'
+      });
+    }
+  });
+
   // ===== PAYMENTS API =====
   
   // Get all payments
