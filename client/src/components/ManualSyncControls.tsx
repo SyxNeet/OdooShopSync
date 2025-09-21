@@ -4,7 +4,8 @@ import { ShoppingCart, Package, Warehouse, Users, Tag, FolderSync } from "lucide
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
-import EnhancedErrorDisplay, { type ErrorDetails } from "@/components/EnhancedErrorDisplay";
+import EnhancedErrorDisplay from "@/components/EnhancedErrorDisplay";
+import { type ErrorDetails } from "@shared/errorTypes";
 import { useState } from "react";
 
 const syncEntities = [
@@ -143,8 +144,8 @@ export default function ManualSyncControls() {
         
         // Still show toast for immediate feedback
         toast({
-          title: "Sync Failed",
-          description: `Failed to start ${entityTitle.toLowerCase()} synchronization.`,
+          title: `${entityTitle} Sync Failed`,
+          description: `Unable to synchronize ${entityTitle.toLowerCase()} data. Please check your connection and try again.`,
           variant: "destructive",
         });
       },

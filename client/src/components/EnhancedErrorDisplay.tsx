@@ -65,9 +65,24 @@ const formatTimeUntilRetry = (retryAfter?: number): string => {
   return `${Math.ceil(retryAfter / 3600)}h`;
 };
 
+// Generate descriptive title based on error type
+const getDefaultTitle = (errorDetails: ErrorDetails): string => {
+  const titleMap: Record<string, string> = {
+    NETWORK: 'Connection Error',
+    AUTHENTICATION: 'Authentication Failed',
+    VALIDATION: 'Invalid Data',
+    BUSINESS_LOGIC: 'Business Rule Violation',
+    EXTERNAL_SERVICE: 'Service Unavailable',
+    RATE_LIMIT: 'Too Many Requests',
+    TIMEOUT: 'Request Timeout',
+    UNKNOWN: 'Unexpected Error'
+  };
+  return titleMap[errorDetails.type] || 'Error Occurred';
+};
+
 export default function EnhancedErrorDisplay({ 
   error, 
-  title = "Error", 
+  title, 
   showDetails = true, 
   showRetryButton = true,
   onRetry,
@@ -77,10 +92,11 @@ export default function EnhancedErrorDisplay({
   
   // Handle simple string errors
   if (typeof error === 'string') {
+    const defaultTitle = title || 'System Error';
     return (
       <Alert variant="destructive" className={className} data-testid="error-alert">
         <AlertCircle className="h-4 w-4" />
-        <AlertTitle data-testid="error-title">{title}</AlertTitle>
+        <AlertTitle data-testid="error-title">{defaultTitle}</AlertTitle>
         <AlertDescription data-testid="error-message">{error}</AlertDescription>
       </Alert>
     );
@@ -90,6 +106,7 @@ export default function EnhancedErrorDisplay({
   const icon = getErrorIcon(errorDetails.type, errorDetails.severity);
   const variant = getErrorVariant(errorDetails.severity);
   const typeColor = getTypeColor(errorDetails.type);
+  const finalTitle = title || getDefaultTitle(errorDetails);
 
   return (
     <Alert variant={variant} className={`${className} space-y-3`} data-testid="enhanced-error-alert">
@@ -97,7 +114,7 @@ export default function EnhancedErrorDisplay({
         <div className="flex items-center space-x-2">
           {icon}
           <AlertTitle className="text-sm font-medium" data-testid="error-title">
-            {title}
+            {finalTitle}
           </AlertTitle>
           <Badge variant="outline" className={typeColor} data-testid={`error-type-${errorDetails.type.toLowerCase()}`}>
             {errorDetails.type.replace('_', ' ')}

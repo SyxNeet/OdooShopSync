@@ -40,8 +40,8 @@ export default function Settings() {
       apiRequest("POST", `/api/settings/${service}`, config),
     onSuccess: (data, variables) => {
       toast({
-        title: "Configuration Saved",
-        description: `${variables.service} settings have been saved successfully.`,
+        title: `${variables.service} Settings Saved`,
+        description: `Your ${variables.service} configuration has been updated and saved successfully.`,
       });
       queryClient.invalidateQueries({ queryKey: ["/api/connections/status"] });
     },
@@ -55,19 +55,21 @@ export default function Settings() {
   });
 
   const testConnectionMutation = useMutation({
-    mutationFn: (service: string) =>
-      apiRequest("POST", `/api/connections/test/${service}`),
+    mutationFn: async (service: string) => {
+      const response = await apiRequest("POST", `/api/connections/test/${service}`);
+      return response.json() as Promise<{ success: boolean; message?: string }>;
+    },
     onSuccess: (data, service) => {
       toast({
-        title: "Connection Test",
-        description: `${service} connection test ${data.success ? 'successful' : 'failed'}.`,
+        title: `${service.charAt(0).toUpperCase() + service.slice(1)} Connection Test`,
+        description: `${service.charAt(0).toUpperCase() + service.slice(1)} connection ${data.success ? 'established successfully' : 'test failed - please check your credentials'}.`,
         variant: data.success ? "default" : "destructive",
       });
     },
     onError: (error, service) => {
       toast({
-        title: "Connection Test Failed",
-        description: `Unable to test ${service} connection.`,
+        title: `${service.charAt(0).toUpperCase() + service.slice(1)} Test Failed`,
+        description: `Unable to test ${service} connection. Please verify your settings and network connectivity.`,
         variant: "destructive",
       });
     },
