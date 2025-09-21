@@ -1,9 +1,9 @@
 import { 
-  users, syncConfigurations, syncOperations, syncLogs, connectionStatus, entityMappings, systemStats,
+  users, syncConfigurations, syncOperations, syncLogs, connectionStatus, entityMappings, webhookDeliveries, systemStats,
   type User, type InsertUser, type SyncConfiguration, type InsertSyncConfiguration,
   type SyncOperation, type InsertSyncOperation, type SyncLog, type InsertSyncLog,
   type ConnectionStatus, type InsertConnectionStatus, type EntityMapping, type InsertEntityMapping,
-  type SystemStats, type InsertSystemStats
+  type WebhookDelivery, type InsertWebhookDelivery, type SystemStats, type InsertSystemStats
 } from "@shared/schema";
 import { db } from "./db";
 import { eq, desc, and, gte, lte } from "drizzle-orm";
@@ -42,6 +42,14 @@ export interface IStorage {
   getEntityMappingByOdooId(entityType: string, odooId: string): Promise<EntityMapping | undefined>;
   getEntityMappingByShopifyId(entityType: string, shopifyId: string): Promise<EntityMapping | undefined>;
   orphanEntityMapping(id: string): Promise<EntityMapping>;
+
+  // Webhook delivery methods
+  createWebhookDelivery(delivery: InsertWebhookDelivery): Promise<WebhookDelivery>;
+  getWebhookDelivery(source: string, webhookId: string): Promise<WebhookDelivery | undefined>;
+  updateWebhookDelivery(id: string, updates: Partial<WebhookDelivery>): Promise<WebhookDelivery>;
+  getWebhookDeliveries(limit?: number, status?: string): Promise<WebhookDelivery[]>;
+  getWebhooksForRetry(limit?: number): Promise<WebhookDelivery[]>;
+  updateWebhookAttempt(id: string, attemptCount: number, lastError?: string, nextRetryAt?: Date): Promise<WebhookDelivery>;
 
   // System stats methods
   getSystemStats(): Promise<SystemStats | undefined>;
@@ -246,6 +254,76 @@ export class DatabaseStorage implements IStorage {
         updatedAt: new Date()
       })
       .where(eq(entityMappings.id, id))
+      .returning();
+    return updated;
+  }
+
+  // Webhook delivery methods
+  async createWebhookDelivery(delivery: InsertWebhookDelivery): Promise<WebhookDelivery> {
+    const [created] = await db.insert(webhookDeliveries).values(delivery).returning();
+    return created;
+  }
+
+  async getWebhookDelivery(source: string, webhookId: string): Promise<WebhookDelivery | undefined> {
+    const [delivery] = await db.select().from(webhookDeliveries)
+      .where(and(
+        eq(webhookDeliveries.source, source),
+        eq(webhookDeliveries.webhookId, webhookId)
+      ));
+    return delivery || undefined;
+  }
+
+  async updateWebhookDelivery(id: string, updates: Partial<WebhookDelivery>): Promise<WebhookDelivery> {
+    const [updated] = await db.update(webhookDeliveries)
+      .set({ ...updates, updatedAt: new Date() })
+      .where(eq(webhookDeliveries.id, id))
+      .returning();
+    return updated;
+  }
+
+  async getWebhookDeliveries(limit: number = 50, status?: string): Promise<WebhookDelivery[]> {
+    if (status) {
+      return await db.select().from(webhookDeliveries)
+        .where(eq(webhookDeliveries.status, status as any))
+        .orderBy(desc(webhookDeliveries.createdAt))
+        .limit(limit);
+    }
+    
+    return await db.select().from(webhookDeliveries)
+      .orderBy(desc(webhookDeliveries.createdAt))
+      .limit(limit);
+  }
+
+  async getWebhooksForRetry(limit: number = 10): Promise<WebhookDelivery[]> {
+    const now = new Date();
+    
+    return await db.select().from(webhookDeliveries)
+      .where(and(
+        eq(webhookDeliveries.status, 'retry_scheduled'),
+        lte(webhookDeliveries.nextRetryAt, now)
+      ))
+      .orderBy(webhookDeliveries.nextRetryAt)
+      .limit(limit);
+  }
+
+  async updateWebhookAttempt(id: string, attemptCount: number, lastError?: string, nextRetryAt?: Date): Promise<WebhookDelivery> {
+    const updates: any = {
+      attemptCount,
+      lastAttemptAt: new Date(),
+      updatedAt: new Date()
+    };
+    
+    if (lastError !== undefined) {
+      updates.lastError = lastError;
+    }
+    
+    if (nextRetryAt !== undefined) {
+      updates.nextRetryAt = nextRetryAt;
+    }
+    
+    const [updated] = await db.update(webhookDeliveries)
+      .set(updates)
+      .where(eq(webhookDeliveries.id, id))
       .returning();
     return updated;
   }

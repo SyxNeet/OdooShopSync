@@ -7,6 +7,7 @@ import { z } from "zod";
 export const syncDirectionEnum = pgEnum('sync_direction', ['odoo_to_shopify', 'shopify_to_odoo', 'bidirectional']);
 export const syncStatusEnum = pgEnum('sync_status', ['pending', 'in_progress', 'success', 'failed', 'cancelled']);
 export const entityTypeEnum = pgEnum('entity_type', ['orders', 'products', 'stock', 'customers', 'prices']);
+export const webhookStatusEnum = pgEnum('webhook_status', ['received', 'processing', 'success', 'failed', 'retry_scheduled']);
 
 // Users table
 export const users = pgTable("users", {
@@ -91,6 +92,30 @@ export const entityMappings = pgTable("entity_mappings", {
   };
 });
 
+// Webhook deliveries table for webhook tracking and retry management
+export const webhookDeliveries = pgTable("webhook_deliveries", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  webhookId: text("webhook_id").notNull(), // Unique identifier from the webhook source
+  source: text("source").notNull(), // 'shopify', 'odoo', etc.
+  entityType: entityTypeEnum("entity_type").notNull(),
+  entityId: text("entity_id").notNull(), // ID of the entity being updated
+  eventType: text("event_type").notNull(), // 'created', 'updated', 'deleted'
+  status: webhookStatusEnum("status").notNull().default('received'),
+  payload: json("payload").notNull(), // Original webhook payload
+  headers: json("headers"), // Original webhook headers
+  attemptCount: integer("attempt_count").notNull().default(0),
+  lastAttemptAt: timestamp("last_attempt_at"),
+  nextRetryAt: timestamp("next_retry_at"),
+  lastError: text("last_error"),
+  operationId: varchar("operation_id").references(() => syncOperations.id, { onDelete: 'set null' }),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, (table) => {
+  return {
+    uniqueWebhook: unique().on(table.source, table.webhookId),
+  };
+});
+
 // System statistics table
 export const systemStats = pgTable("system_stats", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
@@ -147,6 +172,12 @@ export const insertEntityMappingSchema = createInsertSchema(entityMappings).omit
   updatedAt: true,
 });
 
+export const insertWebhookDeliverySchema = createInsertSchema(webhookDeliveries).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
 export const insertSystemStatsSchema = createInsertSchema(systemStats).omit({
   id: true,
   date: true,
@@ -170,6 +201,9 @@ export type InsertConnectionStatus = z.infer<typeof insertConnectionStatusSchema
 
 export type EntityMapping = typeof entityMappings.$inferSelect;
 export type InsertEntityMapping = z.infer<typeof insertEntityMappingSchema>;
+
+export type WebhookDelivery = typeof webhookDeliveries.$inferSelect;
+export type InsertWebhookDelivery = z.infer<typeof insertWebhookDeliverySchema>;
 
 export type SystemStats = typeof systemStats.$inferSelect;
 export type InsertSystemStats = z.infer<typeof insertSystemStatsSchema>;

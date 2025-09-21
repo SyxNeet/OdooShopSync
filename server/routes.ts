@@ -3,6 +3,7 @@ import { createServer, type Server } from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import { storage } from "./storage";
 import { syncService } from "./services/syncService";
+import { webhookService } from "./services/webhookService";
 import { odooService } from "./services/odooService";
 import { shopifyService } from "./services/shopifyService";
 import { insertSyncConfigurationSchema, insertSyncOperationSchema } from "@shared/schema";
@@ -23,7 +24,8 @@ function verifyShopifyWebhook(req: any): boolean {
       return false;
     }
 
-    const body = JSON.stringify(req.body);
+    // Use raw body string for HMAC verification, not JSON.stringify
+    const body = req.rawBody || Buffer.from(JSON.stringify(req.body)).toString('utf8');
     const hash = crypto
       .createHmac('sha256', webhookSecret)
       .update(body, 'utf8')
@@ -67,6 +69,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
   
   // Initialize scheduled syncs
   syncService.initializeScheduledSyncs();
+  
+  // Start webhook retry scheduler
+  webhookService.startRetryScheduler();
+  console.log('Webhook retry scheduler initialized');
 
   // API Routes
 
@@ -306,18 +312,49 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(401).json({ message: "Unauthorized" });
       }
       
-      console.log('Shopify order webhook received');
+      // Extract webhook metadata
+      const webhookId = req.get('X-Shopify-Webhook-Id') || `fallback-${Date.now()}`;
+      const topic = req.get('X-Shopify-Topic') || 'orders/updated';
       const orderData = req.body;
       
-      if (orderData && orderData.id) {
-        // Trigger order sync
-        const operation = await syncService.syncOrders('webhook');
-        console.log('Order sync triggered from webhook:', operation.id);
+      if (!orderData || !orderData.id) {
+        console.warn('Invalid order webhook data - missing order ID');
+        return res.status(400).json({ message: "Invalid webhook payload" });
       }
       
-      res.status(200).json({ received: true });
+      console.log(`Shopify order webhook received: ${webhookId} - ${topic}`);
+      
+      // Process webhook with enhanced service
+      const result = await webhookService.processWebhook(
+        'shopify',
+        webhookId,
+        'orders',
+        orderData.id,
+        topic.split('/')[1] || 'updated', // Extract event type (created/updated/deleted)
+        orderData,
+        {
+          'X-Shopify-Topic': topic,
+          'X-Shopify-Shop-Domain': req.get('X-Shopify-Shop-Domain'),
+          'X-Shopify-Webhook-Id': webhookId
+        }
+      );
+      
+      if (result.success) {
+        res.status(200).json({ 
+          received: true,
+          webhookDeliveryId: result.webhookDeliveryId,
+          message: result.message 
+        });
+      } else {
+        console.warn(`Order webhook processing failed: ${result.message}`);
+        res.status(202).json({ // 202 Accepted - webhook will be retried
+          received: true,
+          webhookDeliveryId: result.webhookDeliveryId,
+          message: result.message 
+        });
+      }
     } catch (error) {
-      console.error('Shopify webhook error:', error instanceof Error ? error.message : 'Unknown error');
+      console.error('Shopify order webhook error:', error instanceof Error ? error.message : 'Unknown error');
       res.status(500).json({ message: "Webhook processing failed" });
     }
   });
@@ -330,18 +367,49 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(401).json({ message: "Unauthorized" });
       }
       
-      console.log('Shopify customer webhook received');
+      // Extract webhook metadata
+      const webhookId = req.get('X-Shopify-Webhook-Id') || `fallback-${Date.now()}`;
+      const topic = req.get('X-Shopify-Topic') || 'customers/updated';
       const customerData = req.body;
       
-      if (customerData && customerData.id) {
-        // Trigger customer sync
-        const operation = await syncService.syncCustomers('webhook');
-        console.log('Customer sync triggered from webhook:', operation.id);
+      if (!customerData || !customerData.id) {
+        console.warn('Invalid customer webhook data - missing customer ID');
+        return res.status(400).json({ message: "Invalid webhook payload" });
       }
       
-      res.status(200).json({ received: true });
+      console.log(`Shopify customer webhook received: ${webhookId} - ${topic}`);
+      
+      // Process webhook with enhanced service
+      const result = await webhookService.processWebhook(
+        'shopify',
+        webhookId,
+        'customers',
+        customerData.id,
+        topic.split('/')[1] || 'updated',
+        customerData,
+        {
+          'X-Shopify-Topic': topic,
+          'X-Shopify-Shop-Domain': req.get('X-Shopify-Shop-Domain'),
+          'X-Shopify-Webhook-Id': webhookId
+        }
+      );
+      
+      if (result.success) {
+        res.status(200).json({ 
+          received: true,
+          webhookDeliveryId: result.webhookDeliveryId,
+          message: result.message 
+        });
+      } else {
+        console.warn(`Customer webhook processing failed: ${result.message}`);
+        res.status(202).json({
+          received: true,
+          webhookDeliveryId: result.webhookDeliveryId,
+          message: result.message 
+        });
+      }
     } catch (error) {
-      console.error('Shopify webhook error:', error instanceof Error ? error.message : 'Unknown error');
+      console.error('Shopify customer webhook error:', error instanceof Error ? error.message : 'Unknown error');
       res.status(500).json({ message: "Webhook processing failed" });
     }
   });
@@ -354,18 +422,49 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(401).json({ message: "Unauthorized" });
       }
       
-      console.log('Shopify product webhook received');
+      // Extract webhook metadata
+      const webhookId = req.get('X-Shopify-Webhook-Id') || `fallback-${Date.now()}`;
+      const topic = req.get('X-Shopify-Topic') || 'products/updated';
       const productData = req.body;
       
-      if (productData && productData.id) {
-        // Trigger product sync
-        const operation = await syncService.syncProducts('webhook');
-        console.log('Product sync triggered from webhook:', operation.id);
+      if (!productData || !productData.id) {
+        console.warn('Invalid product webhook data - missing product ID');
+        return res.status(400).json({ message: "Invalid webhook payload" });
       }
       
-      res.status(200).json({ received: true });
+      console.log(`Shopify product webhook received: ${webhookId} - ${topic}`);
+      
+      // Process webhook with enhanced service
+      const result = await webhookService.processWebhook(
+        'shopify',
+        webhookId,
+        'products',
+        productData.id,
+        topic.split('/')[1] || 'updated',
+        productData,
+        {
+          'X-Shopify-Topic': topic,
+          'X-Shopify-Shop-Domain': req.get('X-Shopify-Shop-Domain'),
+          'X-Shopify-Webhook-Id': webhookId
+        }
+      );
+      
+      if (result.success) {
+        res.status(200).json({ 
+          received: true,
+          webhookDeliveryId: result.webhookDeliveryId,
+          message: result.message 
+        });
+      } else {
+        console.warn(`Product webhook processing failed: ${result.message}`);
+        res.status(202).json({
+          received: true,
+          webhookDeliveryId: result.webhookDeliveryId,
+          message: result.message 
+        });
+      }
     } catch (error) {
-      console.error('Shopify webhook error:', error instanceof Error ? error.message : 'Unknown error');
+      console.error('Shopify product webhook error:', error instanceof Error ? error.message : 'Unknown error');
       res.status(500).json({ message: "Webhook processing failed" });
     }
   });
