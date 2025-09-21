@@ -3,7 +3,8 @@ import { odooService } from "./odooService";
 import { shopifyService } from "./shopifyService";
 import type { SyncOperation, InsertSyncOperation, InsertSyncLog } from "@shared/schema";
 import * as cron from "node-cron";
-import { EnhancedError, categorizeError, logError, RetryManager, CircuitBreaker } from "../utils/errorHandler";
+import { EnhancedError, normalizeError } from "../../shared/errorTypes";
+import { logError, RetryManager, CircuitBreaker } from "../utils/errorHandler";
 
 class SyncService {
   private broadcast?: (data: any) => void;
@@ -221,7 +222,7 @@ class SyncService {
           errorCount++;
           
           // Enhanced error handling
-          const enhancedError = error instanceof EnhancedError ? error : new EnhancedError(categorizeError(error), error instanceof Error ? error : undefined);
+          const enhancedError = error instanceof EnhancedError ? error : new EnhancedError(normalizeError(error), error instanceof Error ? error : undefined);
           
           logError(enhancedError, `Order sync failed for order ${order.id}`);
           
@@ -260,7 +261,7 @@ class SyncService {
 
     } catch (error) {
       // Enhanced top-level error handling for orders sync
-      const enhancedError = error instanceof EnhancedError ? error : new EnhancedError(categorizeError(error), error instanceof Error ? error : undefined);
+      const enhancedError = error instanceof EnhancedError ? error : new EnhancedError(normalizeError(error), error instanceof Error ? error : undefined);
       
       logError(enhancedError, `Orders sync operation ${operation.id} failed`);
       

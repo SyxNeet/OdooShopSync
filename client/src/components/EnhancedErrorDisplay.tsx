@@ -15,20 +15,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-
-export interface ErrorDetails {
-  type: string;
-  severity: string;
-  code: string;
-  message: string;
-  userMessage: string;
-  context?: Record<string, any>;
-  retryable: boolean;
-  retryAfter?: number;
-  suggestedAction?: string;
-  timestamp?: string;
-  stackId?: string;
-}
+import { ErrorDetails } from "../../../shared/errorTypes";
 
 interface EnhancedErrorDisplayProps {
   error: ErrorDetails | string;

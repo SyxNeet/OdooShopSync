@@ -1,9 +1,40 @@
 import { QueryClient, QueryFunction } from "@tanstack/react-query";
+import { 
+  EnhancedError, 
+  ErrorType, 
+  ErrorSeverity, 
+  normalizeError, 
+  createErrorDetails,
+  ApiErrorResponse 
+} from "../../../shared/errorTypes";
 
 async function throwIfResNotOk(res: Response) {
   if (!res.ok) {
-    const text = (await res.text()) || res.statusText;
-    throw new Error(`${res.status}: ${text}`);
+    let errorDetails;
+    
+    try {
+      // Try to parse JSON error response first
+      const errorResponse: ApiErrorResponse = await res.json();
+      if (errorResponse.error && errorResponse.error.details) {
+        // Use enhanced error details from backend
+        errorDetails = errorResponse.error.details;
+      } else {
+        // Fallback to basic error message
+        errorDetails = normalizeError({
+          message: errorResponse.error.message || res.statusText,
+          status: res.status
+        });
+      }
+    } catch {
+      // If JSON parsing fails, fall back to text and normalize
+      const text = await res.text() || res.statusText;
+      errorDetails = normalizeError({
+        message: `${res.status}: ${text}`,
+        status: res.status
+      });
+    }
+    
+    throw new EnhancedError(errorDetails);
   }
 }
 
