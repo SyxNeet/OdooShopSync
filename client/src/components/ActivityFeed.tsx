@@ -3,6 +3,7 @@ import { CheckCircle, FolderSync, AlertTriangle } from "lucide-react";
 import { useWebSocket } from "@/hooks/useWebSocket";
 import { useState, useEffect } from "react";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import EnhancedErrorDisplay, { type ErrorDetails } from "@/components/EnhancedErrorDisplay";
 
 interface ActivityItem {
   id: string;
@@ -10,6 +11,7 @@ interface ActivityItem {
   message: string;
   direction: string;
   timestamp: Date;
+  errorDetails?: ErrorDetails;
 }
 
 export default function ActivityFeed() {
@@ -56,12 +58,30 @@ export default function ActivityFeed() {
             break;
           case 'order_sync_failed':
           case 'sync_failed':
+            // Parse enhanced error information from WebSocket data
+            const errorDetails: ErrorDetails = {
+              type: data.errorCode?.includes('AUTH') ? 'AUTHENTICATION' : 
+                    data.errorCode?.includes('RATE') ? 'RATE_LIMIT' :
+                    data.errorCode?.includes('NETWORK') ? 'NETWORK' : 'EXTERNAL_SERVICE',
+              severity: data.errorCode?.includes('AUTH') ? 'HIGH' : 'MEDIUM',
+              code: data.errorCode || 'SYNC_FAILED',
+              message: data.error || 'Sync operation failed',
+              userMessage: data.error || 'Synchronization failed. Please try again.',
+              retryable: data.retryable !== false,
+              retryAfter: data.retryAfter || 30,
+              suggestedAction: data.errorCode?.includes('AUTH') ? 
+                'Check API credentials in Settings' : 
+                'Check connection and try again',
+              timestamp: new Date().toISOString()
+            };
+            
             activityItem = {
               id: `${Date.now()}-${Math.random()}`,
               type: 'error',
-              message: data.error || 'FolderSync operation failed',
+              message: data.error || 'Sync operation failed',
               direction: 'Error',
               timestamp: new Date(),
+              errorDetails
             };
             break;
         }
@@ -146,16 +166,28 @@ export default function ActivityFeed() {
               </div>
             ) : (
               activities.map((activity) => (
-                <div key={activity.id} className="flex items-start space-x-3" data-testid={`activity-${activity.type}`}>
-                  <div className={`w-8 h-8 ${getBackgroundColor(activity.type)} rounded-full flex items-center justify-center flex-shrink-0`}>
-                    {getIcon(activity.type)}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-foreground">{activity.message}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {activity.direction} • {formatTimestamp(activity.timestamp)}
-                    </p>
-                  </div>
+                <div key={activity.id} className="space-y-2" data-testid={`activity-${activity.type}`}>
+                  {activity.type === 'error' && activity.errorDetails ? (
+                    <EnhancedErrorDisplay
+                      error={activity.errorDetails}
+                      title={`${activity.direction} Failed`}
+                      showRetryButton={false}
+                      className=""
+                      data-testid="activity-error"
+                    />
+                  ) : (
+                    <div className="flex items-start space-x-3">
+                      <div className={`w-8 h-8 ${getBackgroundColor(activity.type)} rounded-full flex items-center justify-center flex-shrink-0`}>
+                        {getIcon(activity.type)}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-foreground">{activity.message}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {activity.direction} • {formatTimestamp(activity.timestamp)}
+                        </p>
+                      </div>
+                    </div>
+                  )}
                 </div>
               ))
             )}

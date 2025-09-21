@@ -3,10 +3,13 @@ import { odooService } from "./odooService";
 import { shopifyService } from "./shopifyService";
 import type { SyncOperation, InsertSyncOperation, InsertSyncLog } from "@shared/schema";
 import * as cron from "node-cron";
+import { EnhancedError, categorizeError, logError, RetryManager, CircuitBreaker } from "../utils/errorHandler";
 
 class SyncService {
   private broadcast?: (data: any) => void;
   private cronJobs: Map<string, cron.ScheduledTask> = new Map();
+  private odooCircuitBreaker = new CircuitBreaker(5, 60000); // 5 failures, 1 min reset
+  private shopifyCircuitBreaker = new CircuitBreaker(5, 60000);
 
   setBroadcast(broadcastFn: (data: any) => void) {
     this.broadcast = broadcastFn;
@@ -141,47 +144,71 @@ class SyncService {
       await this.updateOperationStatus(operation.id, 'in_progress');
       await this.broadcastUpdate({ type: 'sync_started', entity: 'orders', operationId: operation.id });
 
-      // Get Shopify orders
-      const shopifyOrders = await shopifyService.getOrders();
+      // Get Shopify orders with retry and circuit breaker
+      const shopifyOrders = await RetryManager.withRetry(async () => {
+        return await this.shopifyCircuitBreaker.execute(async () => {
+          return await shopifyService.getOrders();
+        }, 'shopify-get-orders');
+      }, 3, 1000, 'shopify-get-orders');
       
       let successCount = 0;
       let errorCount = 0;
 
       for (const order of shopifyOrders) {
         try {
-          // Check if order already exists in Odoo
-          const existingOrder = await odooService.findOrderByShopifyId(order.id);
-          
-          if (!existingOrder) {
-            // Create new order in Odoo
-            const odooOrder = await odooService.createOrder(order);
-            
-            await this.createLog(operation.id, 'orders', order.id, 'create', 'success', null, order, odooOrder);
-            successCount++;
-          } else {
-            // Update existing order
-            const updatedOrder = await odooService.updateOrder(existingOrder.id, order);
-            
-            await this.createLog(operation.id, 'orders', order.id, 'update', 'success', null, order, updatedOrder);
-            successCount++;
-          }
+          // Process order with retry and circuit breaker
+          await RetryManager.withRetry(async () => {
+            return await this.odooCircuitBreaker.execute(async () => {
+              // Check if order already exists in Odoo
+              const existingOrder = await odooService.findOrderByShopifyId(order.id);
+              
+              if (!existingOrder) {
+                // Create new order in Odoo
+                const odooOrder = await odooService.createOrder(order);
+                
+                await this.createLog(operation.id, 'orders', order.id, 'create', 'success', null, order, odooOrder);
+                successCount++;
+              } else {
+                // Update existing order
+                const updatedOrder = await odooService.updateOrder(existingOrder.id, order);
+                
+                await this.createLog(operation.id, 'orders', order.id, 'update', 'success', null, order, updatedOrder);
+                successCount++;
+              }
 
-          await this.broadcastUpdate({ 
-            type: 'order_synced', 
-            orderId: order.id, 
-            operationId: operation.id 
-          });
+              await this.broadcastUpdate({ 
+                type: 'order_synced', 
+                orderId: order.id, 
+                operationId: operation.id 
+              });
+            }, `order-sync-${order.id}`);
+          }, 3, 1000, `order-sync-${order.id}`);
 
         } catch (error) {
           errorCount++;
-          const errorMessage = error instanceof Error ? error.message : 'Unknown error';
           
-          await this.createLog(operation.id, 'orders', order.id, 'create', 'failed', errorMessage, order, null);
+          // Enhanced error handling
+          const enhancedError = error instanceof EnhancedError ? error : new EnhancedError(categorizeError(error), error instanceof Error ? error : undefined);
+          
+          logError(enhancedError, `Order sync failed for order ${order.id}`);
+          
+          await this.createLog(
+            operation.id, 
+            'orders', 
+            order.id, 
+            'create', 
+            'failed', 
+            enhancedError.details.userMessage,
+            order, 
+            null
+          );
           
           await this.broadcastUpdate({ 
             type: 'order_sync_failed', 
             orderId: order.id, 
-            error: errorMessage, 
+            error: enhancedError.details.userMessage,
+            errorCode: enhancedError.details.code,
+            retryable: enhancedError.details.retryable,
             operationId: operation.id 
           });
         }
@@ -199,8 +226,21 @@ class SyncService {
       return completed;
 
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      return await this.failOperation(operation.id, errorMessage);
+      // Enhanced top-level error handling for orders sync
+      const enhancedError = error instanceof EnhancedError ? error : new EnhancedError(categorizeError(error), error instanceof Error ? error : undefined);
+      
+      logError(enhancedError, `Orders sync operation ${operation.id} failed`);
+      
+      await this.broadcastUpdate({
+        type: 'sync_failed',
+        entity: 'orders',
+        operationId: operation.id,
+        error: enhancedError.details.userMessage,
+        errorCode: enhancedError.details.code,
+        retryable: enhancedError.details.retryable
+      });
+      
+      return await this.failOperation(operation.id, enhancedError.details.userMessage);
     }
   }
 
@@ -225,7 +265,11 @@ class SyncService {
 
         for (const product of odooProducts) {
           try {
-            const shopifyProduct = await shopifyService.createOrUpdateProduct(product);
+            const shopifyProduct = await RetryManager.withRetry(async () => {
+              return await this.shopifyCircuitBreaker.execute(async () => {
+                return await shopifyService.createOrUpdateProduct(product);
+              }, `shopify-create-update-product-${product.id}`);
+            }, 3, 1000, `shopify-create-update-product-${product.id}`);
             
             await this.createLog(operation.id, 'products', product.id, 'update', 'success', null, product, shopifyProduct);
             successCount++;
@@ -247,7 +291,11 @@ class SyncService {
 
       // Sync from Shopify to Odoo
       if (config?.direction === 'shopify_to_odoo' || config?.direction === 'bidirectional') {
-        const shopifyProducts = await shopifyService.getProducts();
+        const shopifyProducts = await RetryManager.withRetry(async () => {
+          return await this.shopifyCircuitBreaker.execute(async () => {
+            return await shopifyService.getProducts();
+          }, 'shopify-get-products');
+        }, 3, 1000, 'shopify-get-products');
         totalRecords += shopifyProducts.length;
 
         for (const product of shopifyProducts) {
@@ -303,7 +351,11 @@ class SyncService {
 
       for (const stock of stockLevels) {
         try {
-          await shopifyService.updateInventoryLevel(stock.sku, stock.quantity);
+          await RetryManager.withRetry(async () => {
+            return await this.shopifyCircuitBreaker.execute(async () => {
+              return await shopifyService.updateInventoryLevel(stock.sku, stock.quantity);
+            }, `shopify-update-inventory-${stock.sku}`);
+          }, 3, 1000, `shopify-update-inventory-${stock.sku}`);
           
           await this.createLog(operation.id, 'stock', stock.sku, 'update', 'success', null, stock, null);
           successCount++;
@@ -348,7 +400,11 @@ class SyncService {
 
       // Sync from Shopify to Odoo
       if (config?.direction === 'shopify_to_odoo' || config?.direction === 'bidirectional') {
-        const shopifyCustomers = await shopifyService.getCustomers();
+        const shopifyCustomers = await RetryManager.withRetry(async () => {
+          return await this.shopifyCircuitBreaker.execute(async () => {
+            return await shopifyService.getCustomers();
+          }, 'shopify-get-customers');
+        }, 3, 1000, 'shopify-get-customers');
         totalRecords += shopifyCustomers.length;
 
         for (const customer of shopifyCustomers) {
@@ -405,7 +461,11 @@ class SyncService {
 
       for (const price of prices) {
         try {
-          await shopifyService.updateProductPrice(price.sku, price.price);
+          await RetryManager.withRetry(async () => {
+            return await this.shopifyCircuitBreaker.execute(async () => {
+              return await shopifyService.updateProductPrice(price.sku, price.price);
+            }, `shopify-update-price-${price.sku}`);
+          }, 3, 1000, `shopify-update-price-${price.sku}`);
           
           await this.createLog(operation.id, 'prices', price.sku, 'update', 'success', null, price, null);
           successCount++;
