@@ -9,31 +9,156 @@ interface ShopifyOrder {
   line_items: any[];
 }
 
+// SRS: Enhanced product interface for comprehensive synchronization
 interface ShopifyProduct {
   id: string;
   title: string;
   handle: string;
   product_type: string;
+  vendor: string;
   tags: string;
+  status: string; // active, archived, draft
+  description: string;
   variants: ShopifyVariant[];
+  images: ShopifyProductImage[];
+  options: ShopifyProductOption[]; // Product attributes like Color, Size
+  created_at: string;
+  updated_at: string;
 }
 
+// SRS: Enhanced variant interface with comprehensive attributes
 interface ShopifyVariant {
   id: string;
   product_id: string;
   title: string;
   price: string;
+  compare_at_price?: string;
   sku: string;
-  barcode: string;
+  barcode?: string;
   inventory_quantity: number;
+  inventory_policy: string; // deny, continue
+  fulfillment_service: string; // manual, automatic
+  inventory_management?: string; // shopify, null
+  option1?: string; // First attribute value (e.g., "Red")
+  option2?: string; // Second attribute value (e.g., "Large")
+  option3?: string; // Third attribute value (e.g., "Cotton")
+  weight?: number;
+  weight_unit: string; // kg, g, lb, oz
+  requires_shipping: boolean;
+  taxable: boolean;
+  position: number;
+  created_at: string;
+  updated_at: string;
 }
 
+// SRS: Product images for comprehensive image synchronization
+interface ShopifyProductImage {
+  id: string;
+  product_id: string;
+  src: string;
+  alt?: string;
+  position: number;
+  width?: number;
+  height?: number;
+  created_at: string;
+  updated_at: string;
+}
+
+// SRS: Product options/attributes (Color, Size, Material, etc.)
+interface ShopifyProductOption {
+  id: string;
+  product_id: string;
+  name: string; // "Color", "Size", "Material"
+  position: number;
+  values: string[]; // ["Red", "Blue", "Green"] or ["Small", "Medium", "Large"]
+}
+
+// SRS: Collections for category synchronization
+interface ShopifyCollection {
+  id: string;
+  title: string;
+  handle: string;
+  description?: string;
+  published_at?: string;
+  sort_order: string;
+  template_suffix?: string;
+  products_count: number;
+  collection_type: string; // smart, custom
+  published_scope: string;
+  created_at: string;
+  updated_at: string;
+}
+
+// SRS: Enhanced customer interface with addresses and metafields
 interface ShopifyCustomer {
   id: string;
   email: string;
   first_name: string;
   last_name: string;
   phone: string;
+  created_at: string;
+  updated_at: string;
+  default_address?: ShopifyCustomerAddress;
+  addresses?: ShopifyCustomerAddress[];
+  accepts_marketing: boolean;
+  orders_count: number;
+  state: string; // enabled, disabled, invited, declined
+  total_spent: string;
+  last_order_id?: string;
+  note?: string;
+  verified_email: boolean;
+  multipass_identifier?: string;
+  tax_exempt: boolean;
+  tags: string;
+  last_order_name?: string;
+  currency: string;
+  accepts_marketing_updated_at?: string;
+  marketing_opt_in_level?: string;
+  tax_exemptions?: string[];
+  email_marketing_consent?: {
+    state: string;
+    opt_in_level: string;
+    consent_updated_at?: string;
+  };
+  sms_marketing_consent?: {
+    state: string;
+    opt_in_level: string;
+    consent_updated_at?: string;
+    consent_collected_from: string;
+  };
+}
+
+// SRS: Customer address interface
+interface ShopifyCustomerAddress {
+  id: string;
+  customer_id: string;
+  first_name: string;
+  last_name: string;
+  company?: string;
+  address1: string;
+  address2?: string;
+  city: string;
+  province: string;
+  country: string;
+  zip: string;
+  phone?: string;
+  name: string;
+  province_code: string;
+  country_code: string;
+  country_name: string;
+  default: boolean;
+}
+
+// SRS: Customer metafield interface for odoo.external_id and other metafields
+interface ShopifyCustomerMetafield {
+  id: string;
+  namespace: string;
+  key: string;
+  value: string;
+  value_type: string;
+  description?: string;
+  owner_id: string;
+  owner_resource: string;
   created_at: string;
   updated_at: string;
 }
@@ -322,6 +447,352 @@ class ShopifyService {
       return response.webhooks || [];
     } catch (error) {
       console.error('Failed to get Shopify webhooks:', error);
+      throw error;
+    }
+  }
+
+  // SRS: Enhanced product methods for comprehensive synchronization
+  async getProductWithFullDetails(productId: string): Promise<ShopifyProduct> {
+    try {
+      const response = await this.request(`/products/${productId}.json`);
+      return response.product;
+    } catch (error) {
+      console.error('Failed to get Shopify product with full details:', error);
+      throw error;
+    }
+  }
+
+  async createProductWithVariants(productData: Partial<ShopifyProduct>): Promise<ShopifyProduct> {
+    try {
+      const response = await this.request('/products.json', 'POST', {
+        product: productData
+      });
+      return response.product;
+    } catch (error) {
+      console.error('Failed to create Shopify product with variants:', error);
+      throw error;
+    }
+  }
+
+  async updateProductWithVariants(productId: string, productData: Partial<ShopifyProduct>): Promise<ShopifyProduct> {
+    try {
+      const response = await this.request(`/products/${productId}.json`, 'PUT', {
+        product: productData
+      });
+      return response.product;
+    } catch (error) {
+      console.error('Failed to update Shopify product with variants:', error);
+      throw error;
+    }
+  }
+
+  // SRS: Product variant methods for comprehensive variant synchronization
+  async getVariants(productId: string): Promise<ShopifyVariant[]> {
+    try {
+      const response = await this.request(`/products/${productId}/variants.json`);
+      return response.variants || [];
+    } catch (error) {
+      console.error('Failed to get Shopify variants:', error);
+      throw error;
+    }
+  }
+
+  async getVariant(variantId: string): Promise<ShopifyVariant> {
+    try {
+      const response = await this.request(`/variants/${variantId}.json`);
+      return response.variant;
+    } catch (error) {
+      console.error('Failed to get Shopify variant:', error);
+      throw error;
+    }
+  }
+
+  async createVariant(productId: string, variantData: Partial<ShopifyVariant>): Promise<ShopifyVariant> {
+    try {
+      const response = await this.request(`/products/${productId}/variants.json`, 'POST', {
+        variant: variantData
+      });
+      return response.variant;
+    } catch (error) {
+      console.error('Failed to create Shopify variant:', error);
+      throw error;
+    }
+  }
+
+  async updateVariant(variantId: string, variantData: Partial<ShopifyVariant>): Promise<ShopifyVariant> {
+    try {
+      const response = await this.request(`/variants/${variantId}.json`, 'PUT', {
+        variant: variantData
+      });
+      return response.variant;
+    } catch (error) {
+      console.error('Failed to update Shopify variant:', error);
+      throw error;
+    }
+  }
+
+  async deleteVariant(variantId: string): Promise<void> {
+    try {
+      await this.request(`/variants/${variantId}.json`, 'DELETE');
+    } catch (error) {
+      console.error('Failed to delete Shopify variant:', error);
+      throw error;
+    }
+  }
+
+  // SRS: Product image methods for comprehensive image synchronization
+  async getProductImages(productId: string): Promise<ShopifyProductImage[]> {
+    try {
+      const response = await this.request(`/products/${productId}/images.json`);
+      return response.images || [];
+    } catch (error) {
+      console.error('Failed to get Shopify product images:', error);
+      throw error;
+    }
+  }
+
+  async createProductImage(productId: string, imageData: Partial<ShopifyProductImage>): Promise<ShopifyProductImage> {
+    try {
+      const response = await this.request(`/products/${productId}/images.json`, 'POST', {
+        image: imageData
+      });
+      return response.image;
+    } catch (error) {
+      console.error('Failed to create Shopify product image:', error);
+      throw error;
+    }
+  }
+
+  async updateProductImage(productId: string, imageId: string, imageData: Partial<ShopifyProductImage>): Promise<ShopifyProductImage> {
+    try {
+      const response = await this.request(`/products/${productId}/images/${imageId}.json`, 'PUT', {
+        image: imageData
+      });
+      return response.image;
+    } catch (error) {
+      console.error('Failed to update Shopify product image:', error);
+      throw error;
+    }
+  }
+
+  async deleteProductImage(productId: string, imageId: string): Promise<void> {
+    try {
+      await this.request(`/products/${productId}/images/${imageId}.json`, 'DELETE');
+    } catch (error) {
+      console.error('Failed to delete Shopify product image:', error);
+      throw error;
+    }
+  }
+
+  // SRS: Collection methods for comprehensive category synchronization
+  async getCollections(limit: number = 250): Promise<ShopifyCollection[]> {
+    try {
+      const response = await this.request(`/collections.json?limit=${limit}`);
+      return response.collections || [];
+    } catch (error) {
+      console.error('Failed to get Shopify collections:', error);
+      throw error;
+    }
+  }
+
+  async getCollection(collectionId: string): Promise<ShopifyCollection> {
+    try {
+      const response = await this.request(`/collections/${collectionId}.json`);
+      return response.collection;
+    } catch (error) {
+      console.error('Failed to get Shopify collection:', error);
+      throw error;
+    }
+  }
+
+  async createCollection(collectionData: Partial<ShopifyCollection>): Promise<ShopifyCollection> {
+    try {
+      const response = await this.request('/collections.json', 'POST', {
+        collection: collectionData
+      });
+      return response.collection;
+    } catch (error) {
+      console.error('Failed to create Shopify collection:', error);
+      throw error;
+    }
+  }
+
+  async updateCollection(collectionId: string, collectionData: Partial<ShopifyCollection>): Promise<ShopifyCollection> {
+    try {
+      const response = await this.request(`/collections/${collectionId}.json`, 'PUT', {
+        collection: collectionData
+      });
+      return response.collection;
+    } catch (error) {
+      console.error('Failed to update Shopify collection:', error);
+      throw error;
+    }
+  }
+
+  async deleteCollection(collectionId: string): Promise<void> {
+    try {
+      await this.request(`/collections/${collectionId}.json`, 'DELETE');
+    } catch (error) {
+      console.error('Failed to delete Shopify collection:', error);
+      throw error;
+    }
+  }
+
+  // SRS: Collection product management
+  async addProductToCollection(collectionId: string, productId: string): Promise<void> {
+    try {
+      await this.request(`/collections/${collectionId}/products.json`, 'POST', {
+        product_id: productId
+      });
+    } catch (error) {
+      console.error('Failed to add product to Shopify collection:', error);
+      throw error;
+    }
+  }
+
+  async removeProductFromCollection(collectionId: string, productId: string): Promise<void> {
+    try {
+      await this.request(`/collections/${collectionId}/products/${productId}.json`, 'DELETE');
+    } catch (error) {
+      console.error('Failed to remove product from Shopify collection:', error);
+      throw error;
+    }
+  }
+
+  async getCollectionProducts(collectionId: string, limit: number = 250): Promise<ShopifyProduct[]> {
+    try {
+      const response = await this.request(`/collections/${collectionId}/products.json?limit=${limit}`);
+      return response.products || [];
+    } catch (error) {
+      console.error('Failed to get Shopify collection products:', error);
+      throw error;
+    }
+  }
+
+  // SRS: Customer address methods for comprehensive address synchronization
+  async getCustomerAddresses(customerId: string): Promise<ShopifyCustomerAddress[]> {
+    try {
+      const response = await this.request(`/customers/${customerId}/addresses.json`);
+      return response.addresses || [];
+    } catch (error) {
+      console.error('Failed to get Shopify customer addresses:', error);
+      throw error;
+    }
+  }
+
+  async getCustomerAddress(customerId: string, addressId: string): Promise<ShopifyCustomerAddress> {
+    try {
+      const response = await this.request(`/customers/${customerId}/addresses/${addressId}.json`);
+      return response.address;
+    } catch (error) {
+      console.error('Failed to get Shopify customer address:', error);
+      throw error;
+    }
+  }
+
+  async createCustomerAddress(customerId: string, addressData: Partial<ShopifyCustomerAddress>): Promise<ShopifyCustomerAddress> {
+    try {
+      const response = await this.request(`/customers/${customerId}/addresses.json`, 'POST', {
+        address: addressData
+      });
+      return response.address;
+    } catch (error) {
+      console.error('Failed to create Shopify customer address:', error);
+      throw error;
+    }
+  }
+
+  async updateCustomerAddress(customerId: string, addressId: string, addressData: Partial<ShopifyCustomerAddress>): Promise<ShopifyCustomerAddress> {
+    try {
+      const response = await this.request(`/customers/${customerId}/addresses/${addressId}.json`, 'PUT', {
+        address: addressData
+      });
+      return response.address;
+    } catch (error) {
+      console.error('Failed to update Shopify customer address:', error);
+      throw error;
+    }
+  }
+
+  async deleteCustomerAddress(customerId: string, addressId: string): Promise<void> {
+    try {
+      await this.request(`/customers/${customerId}/addresses/${addressId}.json`, 'DELETE');
+    } catch (error) {
+      console.error('Failed to delete Shopify customer address:', error);
+      throw error;
+    }
+  }
+
+  async setDefaultCustomerAddress(customerId: string, addressId: string): Promise<void> {
+    try {
+      await this.request(`/customers/${customerId}/addresses/${addressId}/default.json`, 'PUT');
+    } catch (error) {
+      console.error('Failed to set default Shopify customer address:', error);
+      throw error;
+    }
+  }
+
+  // SRS: Customer metafield methods for odoo.external_id and other metafields
+  async getCustomerMetafields(customerId: string): Promise<ShopifyCustomerMetafield[]> {
+    try {
+      const response = await this.request(`/customers/${customerId}/metafields.json`);
+      return response.metafields || [];
+    } catch (error) {
+      console.error('Failed to get Shopify customer metafields:', error);
+      throw error;
+    }
+  }
+
+  async getCustomerMetafield(customerId: string, metafieldId: string): Promise<ShopifyCustomerMetafield> {
+    try {
+      const response = await this.request(`/customers/${customerId}/metafields/${metafieldId}.json`);
+      return response.metafield;
+    } catch (error) {
+      console.error('Failed to get Shopify customer metafield:', error);
+      throw error;
+    }
+  }
+
+  async createCustomerMetafield(customerId: string, metafieldData: Partial<ShopifyCustomerMetafield>): Promise<ShopifyCustomerMetafield> {
+    try {
+      const response = await this.request(`/customers/${customerId}/metafields.json`, 'POST', {
+        metafield: metafieldData
+      });
+      return response.metafield;
+    } catch (error) {
+      console.error('Failed to create Shopify customer metafield:', error);
+      throw error;
+    }
+  }
+
+  async updateCustomerMetafield(customerId: string, metafieldId: string, metafieldData: Partial<ShopifyCustomerMetafield>): Promise<ShopifyCustomerMetafield> {
+    try {
+      const response = await this.request(`/customers/${customerId}/metafields/${metafieldId}.json`, 'PUT', {
+        metafield: metafieldData
+      });
+      return response.metafield;
+    } catch (error) {
+      console.error('Failed to update Shopify customer metafield:', error);
+      throw error;
+    }
+  }
+
+  async deleteCustomerMetafield(customerId: string, metafieldId: string): Promise<void> {
+    try {
+      await this.request(`/customers/${customerId}/metafields/${metafieldId}.json`, 'DELETE');
+    } catch (error) {
+      console.error('Failed to delete Shopify customer metafield:', error);
+      throw error;
+    }
+  }
+
+  // SRS: Find customer metafield by namespace/key for odoo.external_id mapping
+  async findCustomerMetafieldByKey(customerId: string, namespace: string, key: string): Promise<ShopifyCustomerMetafield | undefined> {
+    try {
+      const metafields = await this.getCustomerMetafields(customerId);
+      return metafields.find(mf => mf.namespace === namespace && mf.key === key);
+    } catch (error) {
+      console.error('Failed to find Shopify customer metafield by key:', error);
       throw error;
     }
   }

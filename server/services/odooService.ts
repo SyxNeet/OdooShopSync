@@ -22,21 +22,166 @@ interface OdooOrder {
   x_fulfillment_status?: string;    // SRS: Fulfillment Status
 }
 
+// SRS: Enhanced product template interface (main product)
+interface OdooProductTemplate {
+  id: string;
+  name: string;
+  description?: string;
+  categ_id?: number; // product.category ID
+  company_id?: number;
+  uom_id?: number; // Unit of measure
+  uom_po_id?: number; // Purchase unit of measure
+  type: string; // consu, service, product
+  sale_ok: boolean;
+  purchase_ok: boolean;
+  active: boolean;
+  x_shopify_product_id?: string; // SRS: Shopify product ID
+  x_shopify_handle?: string; // SRS: Shopify handle
+  x_shopify_vendor?: string; // SRS: Shopify vendor
+  x_shopify_product_type?: string; // SRS: Shopify product type
+  x_shopify_tags?: string; // SRS: Shopify tags
+  created_at?: string;
+  updated_at?: string;
+}
+
+// SRS: Product variant interface (individual SKUs)
 interface OdooProduct {
   id: string;
+  product_tmpl_id: number; // Reference to product template
   name: string;
   default_code: string; // SKU
   list_price: number;
+  standard_price: number; // Cost price
   barcode?: string;
   qty_available: number;
+  weight?: number;
+  volume?: number;
+  active: boolean;
+  x_shopify_variant_id?: string; // SRS: Shopify variant ID
+  x_shopify_option1?: string; // SRS: First attribute (Color)
+  x_shopify_option2?: string; // SRS: Second attribute (Size)
+  x_shopify_option3?: string; // SRS: Third attribute (Material)
+  x_shopify_compare_at_price?: string; // SRS: MSRP price
+  x_shopify_inventory_policy?: string; // SRS: deny, continue
+  x_shopify_fulfillment_service?: string; // SRS: manual, automatic
+  x_shopify_requires_shipping?: boolean; // SRS: Shipping required
+  x_shopify_taxable?: boolean; // SRS: Taxable flag
+  x_shopify_position?: number; // SRS: Display position
+  created_at?: string;
+  updated_at?: string;
 }
 
+// SRS: Product attribute interface
+interface OdooProductAttribute {
+  id: string;
+  name: string; // Color, Size, Material
+  type: string; // select, radio, color
+  create_variant: string; // always, dynamic, no_variant
+  display_type: string; // radio, pills, select, color
+  sequence: number;
+  x_shopify_option_position?: number; // SRS: Shopify option position (1, 2, 3)
+}
+
+// SRS: Product attribute value interface
+interface OdooProductAttributeValue {
+  id: string;
+  attribute_id: number;
+  name: string; // Red, Large, Cotton
+  sequence: number;
+  html_color?: string; // For color attributes
+  x_shopify_option_value?: string; // SRS: Shopify option value
+}
+
+// SRS: Product image interface
+interface OdooProductImage {
+  id: string;
+  name: string;
+  res_model: string; // product.template or product.product
+  res_id: number; // ID of the product/template
+  url: string; // Image URL
+  alt_text?: string;
+  sequence: number;
+  x_shopify_image_id?: string; // SRS: Shopify image ID
+  x_shopify_position?: number; // SRS: Shopify position
+  x_shopify_width?: number; // SRS: Image width
+  x_shopify_height?: number; // SRS: Image height
+}
+
+// SRS: Product category interface
+interface OdooProductCategory {
+  id: string;
+  name: string;
+  parent_id?: number; // Parent category
+  parent_path?: string; // Full hierarchy path
+  complete_name?: string; // Full category name with parents
+  sequence: number;
+  active: boolean;
+  x_shopify_collection_id?: string; // SRS: Shopify collection ID
+  x_shopify_handle?: string; // SRS: Shopify collection handle
+  x_shopify_description?: string; // SRS: Collection description
+  x_shopify_sort_order?: string; // SRS: Collection sort order
+}
+
+// SRS: Enhanced customer interface with comprehensive fields
 interface OdooCustomer {
   id: string;
   name: string;
   email: string;
   phone?: string;
   x_shopify_customer_id?: string;
+  is_company: boolean;
+  customer_rank: number; // 1 for customer, 0 for not
+  supplier_rank: number; // 1 for supplier, 0 for not
+  street?: string; // Primary address line 1
+  street2?: string; // Primary address line 2
+  city?: string;
+  state_id?: number; // res.country.state ID
+  zip?: string;
+  country_id?: number; // res.country ID
+  website?: string;
+  comment?: string; // Internal notes
+  category_id?: number[]; // res.partner.category IDs
+  lang?: string; // Language code
+  tz?: string; // Timezone
+  vat?: string; // Tax ID
+  active: boolean;
+  x_shopify_accepts_marketing?: boolean; // SRS: Marketing consent
+  x_shopify_orders_count?: number; // SRS: Order count
+  x_shopify_total_spent?: string; // SRS: Total spent amount
+  x_shopify_state?: string; // SRS: enabled, disabled, invited, declined
+  x_shopify_tags?: string; // SRS: Customer tags
+  x_shopify_verified_email?: boolean; // SRS: Email verification status
+}
+
+// SRS: Customer address interface for child contacts
+interface OdooCustomerAddress {
+  id: string;
+  parent_id: number; // Main customer contact ID
+  name: string;
+  type: string; // contact, invoice, delivery, other
+  street?: string;
+  street2?: string;
+  city?: string;
+  state_id?: number; // res.country.state ID
+  zip?: string;
+  country_id?: number; // res.country ID
+  phone?: string;
+  email?: string;
+  is_company: boolean;
+  active: boolean;
+  x_shopify_address_id?: string; // SRS: Shopify address ID
+  x_shopify_is_default?: boolean; // SRS: Default address flag
+}
+
+// SRS: Customer metafield interface for external references
+interface OdooCustomerMetafield {
+  id: string;
+  partner_id: number; // Associated res.partner ID
+  namespace: string; // e.g., "odoo", "external"
+  key: string; // e.g., "external_id", "shopify_customer_id"
+  value: string; // Metafield value
+  description?: string;
+  x_shopify_metafield_id?: string; // SRS: Shopify metafield ID
 }
 
 class OdooService {
@@ -513,6 +658,488 @@ class OdooService {
       }));
     } catch (error) {
       console.error('Failed to get Odoo prices:', error);
+      throw error;
+    }
+  }
+
+  // SRS: Enhanced product template methods for comprehensive synchronization
+  async getProductTemplates(): Promise<OdooProductTemplate[]> {
+    try {
+      const response = await this.request('/web/dataset/call_kw/product.template/search_read', 'POST', {
+        model: 'product.template',
+        method: 'search_read',
+        args: [[]],
+        kwargs: {
+          fields: ['id', 'name', 'description', 'categ_id', 'type', 'sale_ok', 'purchase_ok', 'active',
+                   'x_shopify_product_id', 'x_shopify_handle', 'x_shopify_vendor', 'x_shopify_product_type', 'x_shopify_tags'],
+          limit: 1000
+        }
+      });
+      return response.result || [];
+    } catch (error) {
+      console.error('Failed to get Odoo product templates:', error);
+      throw error;
+    }
+  }
+
+  async createProductTemplate(templateData: Partial<OdooProductTemplate>): Promise<OdooProductTemplate> {
+    try {
+      const response = await this.request('/web/dataset/call_kw/product.template/create', 'POST', {
+        model: 'product.template',
+        method: 'create',
+        args: [templateData]
+      });
+      return response.result;
+    } catch (error) {
+      console.error('Failed to create Odoo product template:', error);
+      throw error;
+    }
+  }
+
+  async updateProductTemplate(templateId: string, templateData: Partial<OdooProductTemplate>): Promise<OdooProductTemplate> {
+    try {
+      const response = await this.request('/web/dataset/call_kw/product.template/write', 'POST', {
+        model: 'product.template',
+        method: 'write',
+        args: [[parseInt(templateId)], templateData]
+      });
+      return response.result;
+    } catch (error) {
+      console.error('Failed to update Odoo product template:', error);
+      throw error;
+    }
+  }
+
+  async getProductTemplateByShopifyId(shopifyProductId: string): Promise<OdooProductTemplate | undefined> {
+    try {
+      const response = await this.request('/web/dataset/call_kw/product.template/search_read', 'POST', {
+        model: 'product.template',
+        method: 'search_read',
+        args: [[['x_shopify_product_id', '=', shopifyProductId]]],
+        kwargs: {
+          fields: ['id', 'name', 'description', 'categ_id', 'type', 'sale_ok', 'purchase_ok', 'active',
+                   'x_shopify_product_id', 'x_shopify_handle', 'x_shopify_vendor', 'x_shopify_product_type', 'x_shopify_tags'],
+          limit: 1
+        }
+      });
+      return response.result?.[0] || undefined;
+    } catch (error) {
+      console.error('Failed to get Odoo product template by Shopify ID:', error);
+      throw error;
+    }
+  }
+
+  // SRS: Enhanced product variant methods
+  async getProductVariants(templateId?: string): Promise<OdooProduct[]> {
+    try {
+      const domain = templateId ? [['product_tmpl_id', '=', parseInt(templateId)]] : [];
+      const response = await this.request('/web/dataset/call_kw/product.product/search_read', 'POST', {
+        model: 'product.product',
+        method: 'search_read',
+        args: [domain],
+        kwargs: {
+          fields: ['id', 'product_tmpl_id', 'name', 'default_code', 'list_price', 'standard_price', 'barcode',
+                   'qty_available', 'weight', 'volume', 'active', 'x_shopify_variant_id', 'x_shopify_option1',
+                   'x_shopify_option2', 'x_shopify_option3', 'x_shopify_compare_at_price', 'x_shopify_inventory_policy',
+                   'x_shopify_fulfillment_service', 'x_shopify_requires_shipping', 'x_shopify_taxable', 'x_shopify_position'],
+          limit: 1000
+        }
+      });
+      return response.result || [];
+    } catch (error) {
+      console.error('Failed to get Odoo product variants:', error);
+      throw error;
+    }
+  }
+
+  async createProductVariant(variantData: Partial<OdooProduct>): Promise<OdooProduct> {
+    try {
+      const response = await this.request('/web/dataset/call_kw/product.product/create', 'POST', {
+        model: 'product.product',
+        method: 'create',
+        args: [variantData]
+      });
+      return response.result;
+    } catch (error) {
+      console.error('Failed to create Odoo product variant:', error);
+      throw error;
+    }
+  }
+
+  async updateProductVariant(variantId: string, variantData: Partial<OdooProduct>): Promise<OdooProduct> {
+    try {
+      const response = await this.request('/web/dataset/call_kw/product.product/write', 'POST', {
+        model: 'product.product',
+        method: 'write',
+        args: [[parseInt(variantId)], variantData]
+      });
+      return response.result;
+    } catch (error) {
+      console.error('Failed to update Odoo product variant:', error);
+      throw error;
+    }
+  }
+
+  async getProductVariantByShopifyId(shopifyVariantId: string): Promise<OdooProduct | undefined> {
+    try {
+      const response = await this.request('/web/dataset/call_kw/product.product/search_read', 'POST', {
+        model: 'product.product',
+        method: 'search_read',
+        args: [[['x_shopify_variant_id', '=', shopifyVariantId]]],
+        kwargs: {
+          fields: ['id', 'product_tmpl_id', 'name', 'default_code', 'list_price', 'standard_price', 'barcode',
+                   'qty_available', 'weight', 'volume', 'active', 'x_shopify_variant_id', 'x_shopify_option1',
+                   'x_shopify_option2', 'x_shopify_option3', 'x_shopify_compare_at_price', 'x_shopify_inventory_policy',
+                   'x_shopify_fulfillment_service', 'x_shopify_requires_shipping', 'x_shopify_taxable', 'x_shopify_position'],
+          limit: 1
+        }
+      });
+      return response.result?.[0] || undefined;
+    } catch (error) {
+      console.error('Failed to get Odoo product variant by Shopify ID:', error);
+      throw error;
+    }
+  }
+
+  // SRS: Product attribute methods for comprehensive attribute synchronization
+  async getProductAttributes(): Promise<OdooProductAttribute[]> {
+    try {
+      const response = await this.request('/web/dataset/call_kw/product.attribute/search_read', 'POST', {
+        model: 'product.attribute',
+        method: 'search_read',
+        args: [[]],
+        kwargs: {
+          fields: ['id', 'name', 'type', 'create_variant', 'display_type', 'sequence', 'x_shopify_option_position'],
+          limit: 1000
+        }
+      });
+      return response.result || [];
+    } catch (error) {
+      console.error('Failed to get Odoo product attributes:', error);
+      throw error;
+    }
+  }
+
+  async createProductAttribute(attributeData: Partial<OdooProductAttribute>): Promise<OdooProductAttribute> {
+    try {
+      const response = await this.request('/web/dataset/call_kw/product.attribute/create', 'POST', {
+        model: 'product.attribute',
+        method: 'create',
+        args: [attributeData]
+      });
+      return response.result;
+    } catch (error) {
+      console.error('Failed to create Odoo product attribute:', error);
+      throw error;
+    }
+  }
+
+  async getProductAttributeValues(attributeId?: string): Promise<OdooProductAttributeValue[]> {
+    try {
+      const domain = attributeId ? [['attribute_id', '=', parseInt(attributeId)]] : [];
+      const response = await this.request('/web/dataset/call_kw/product.attribute.value/search_read', 'POST', {
+        model: 'product.attribute.value',
+        method: 'search_read',
+        args: [domain],
+        kwargs: {
+          fields: ['id', 'attribute_id', 'name', 'sequence', 'html_color', 'x_shopify_option_value'],
+          limit: 1000
+        }
+      });
+      return response.result || [];
+    } catch (error) {
+      console.error('Failed to get Odoo product attribute values:', error);
+      throw error;
+    }
+  }
+
+  async createProductAttributeValue(valueData: Partial<OdooProductAttributeValue>): Promise<OdooProductAttributeValue> {
+    try {
+      const response = await this.request('/web/dataset/call_kw/product.attribute.value/create', 'POST', {
+        model: 'product.attribute.value',
+        method: 'create',
+        args: [valueData]
+      });
+      return response.result;
+    } catch (error) {
+      console.error('Failed to create Odoo product attribute value:', error);
+      throw error;
+    }
+  }
+
+  // SRS: Product category methods for comprehensive category synchronization
+  async getProductCategories(): Promise<OdooProductCategory[]> {
+    try {
+      const response = await this.request('/web/dataset/call_kw/product.category/search_read', 'POST', {
+        model: 'product.category',
+        method: 'search_read',
+        args: [[]],
+        kwargs: {
+          fields: ['id', 'name', 'parent_id', 'parent_path', 'complete_name', 'sequence', 'active',
+                   'x_shopify_collection_id', 'x_shopify_handle', 'x_shopify_description', 'x_shopify_sort_order'],
+          limit: 1000
+        }
+      });
+      return response.result || [];
+    } catch (error) {
+      console.error('Failed to get Odoo product categories:', error);
+      throw error;
+    }
+  }
+
+  async createProductCategory(categoryData: Partial<OdooProductCategory>): Promise<OdooProductCategory> {
+    try {
+      const response = await this.request('/web/dataset/call_kw/product.category/create', 'POST', {
+        model: 'product.category',
+        method: 'create',
+        args: [categoryData]
+      });
+      return response.result;
+    } catch (error) {
+      console.error('Failed to create Odoo product category:', error);
+      throw error;
+    }
+  }
+
+  async updateProductCategory(categoryId: string, categoryData: Partial<OdooProductCategory>): Promise<OdooProductCategory> {
+    try {
+      const response = await this.request('/web/dataset/call_kw/product.category/write', 'POST', {
+        model: 'product.category',
+        method: 'write',
+        args: [[parseInt(categoryId)], categoryData]
+      });
+      return response.result;
+    } catch (error) {
+      console.error('Failed to update Odoo product category:', error);
+      throw error;
+    }
+  }
+
+  async getProductCategoryByShopifyId(shopifyCollectionId: string): Promise<OdooProductCategory | undefined> {
+    try {
+      const response = await this.request('/web/dataset/call_kw/product.category/search_read', 'POST', {
+        model: 'product.category',
+        method: 'search_read',
+        args: [[['x_shopify_collection_id', '=', shopifyCollectionId]]],
+        kwargs: {
+          fields: ['id', 'name', 'parent_id', 'parent_path', 'complete_name', 'sequence', 'active',
+                   'x_shopify_collection_id', 'x_shopify_handle', 'x_shopify_description', 'x_shopify_sort_order'],
+          limit: 1
+        }
+      });
+      return response.result?.[0] || undefined;
+    } catch (error) {
+      console.error('Failed to get Odoo product category by Shopify ID:', error);
+      throw error;
+    }
+  }
+
+  // SRS: Customer address methods for comprehensive address synchronization
+  async getCustomerAddresses(customerId: string): Promise<OdooCustomerAddress[]> {
+    try {
+      const response = await this.request('/web/dataset/call_kw/res.partner/search_read', 'POST', {
+        model: 'res.partner',
+        method: 'search_read',
+        args: [[['parent_id', '=', parseInt(customerId)]]],
+        kwargs: {
+          fields: ['id', 'parent_id', 'name', 'type', 'street', 'street2', 'city', 'state_id', 'zip', 
+                   'country_id', 'phone', 'email', 'is_company', 'active', 'x_shopify_address_id', 'x_shopify_is_default'],
+          limit: 1000
+        }
+      });
+      return response.result || [];
+    } catch (error) {
+      console.error('Failed to get Odoo customer addresses:', error);
+      throw error;
+    }
+  }
+
+  async createCustomerAddress(addressData: Partial<OdooCustomerAddress>): Promise<OdooCustomerAddress> {
+    try {
+      const response = await this.request('/web/dataset/call_kw/res.partner/create', 'POST', {
+        model: 'res.partner',
+        method: 'create',
+        args: [addressData]
+      });
+      return response.result;
+    } catch (error) {
+      console.error('Failed to create Odoo customer address:', error);
+      throw error;
+    }
+  }
+
+  async updateCustomerAddress(addressId: string, addressData: Partial<OdooCustomerAddress>): Promise<OdooCustomerAddress> {
+    try {
+      const response = await this.request('/web/dataset/call_kw/res.partner/write', 'POST', {
+        model: 'res.partner',
+        method: 'write',
+        args: [[parseInt(addressId)], addressData]
+      });
+      return response.result;
+    } catch (error) {
+      console.error('Failed to update Odoo customer address:', error);
+      throw error;
+    }
+  }
+
+  async getCustomerAddressByShopifyId(shopifyAddressId: string): Promise<OdooCustomerAddress | undefined> {
+    try {
+      const response = await this.request('/web/dataset/call_kw/res.partner/search_read', 'POST', {
+        model: 'res.partner',
+        method: 'search_read',
+        args: [[['x_shopify_address_id', '=', shopifyAddressId]]],
+        kwargs: {
+          fields: ['id', 'parent_id', 'name', 'type', 'street', 'street2', 'city', 'state_id', 'zip', 
+                   'country_id', 'phone', 'email', 'is_company', 'active', 'x_shopify_address_id', 'x_shopify_is_default'],
+          limit: 1
+        }
+      });
+      return response.result?.[0] || undefined;
+    } catch (error) {
+      console.error('Failed to get Odoo customer address by Shopify ID:', error);
+      throw error;
+    }
+  }
+
+  async deleteCustomerAddress(addressId: string): Promise<void> {
+    try {
+      await this.request('/web/dataset/call_kw/res.partner/unlink', 'POST', {
+        model: 'res.partner',
+        method: 'unlink',
+        args: [[parseInt(addressId)]]
+      });
+    } catch (error) {
+      console.error('Failed to delete Odoo customer address:', error);
+      throw error;
+    }
+  }
+
+  // SRS: Customer metafield methods for odoo.external_id and other metafields
+  async getCustomerMetafields(customerId: string): Promise<OdooCustomerMetafield[]> {
+    try {
+      // In Odoo, customer metafields could be stored in ir.model.data or custom table
+      // For this implementation, using a conceptual customer metafield approach
+      const response = await this.request('/web/dataset/call_kw/ir.model.data/search_read', 'POST', {
+        model: 'ir.model.data',
+        method: 'search_read',
+        args: [[['model', '=', 'res.partner'], ['res_id', '=', parseInt(customerId)]]],
+        kwargs: {
+          fields: ['id', 'name', 'module', 'res_id'],
+          limit: 1000
+        }
+      });
+      
+      // Transform ir.model.data to metafield format
+      return (response.result || []).map((item: any) => ({
+        id: item.id.toString(),
+        partner_id: item.res_id,
+        namespace: item.module || 'odoo',
+        key: item.name,
+        value: `${item.module}.${item.name}`,
+        description: `External ID: ${item.name}`
+      }));
+    } catch (error) {
+      console.error('Failed to get Odoo customer metafields:', error);
+      throw error;
+    }
+  }
+
+  async createCustomerMetafield(metafieldData: Partial<OdooCustomerMetafield>): Promise<OdooCustomerMetafield> {
+    try {
+      // Create external ID reference for customer
+      const response = await this.request('/web/dataset/call_kw/ir.model.data/create', 'POST', {
+        model: 'ir.model.data',
+        method: 'create',
+        args: [{
+          name: metafieldData.key,
+          module: metafieldData.namespace || 'external',
+          model: 'res.partner',
+          res_id: metafieldData.partner_id
+        }]
+      });
+      
+      return {
+        id: response.result.toString(),
+        partner_id: metafieldData.partner_id!,
+        namespace: metafieldData.namespace || 'external',
+        key: metafieldData.key!,
+        value: metafieldData.value!,
+        description: metafieldData.description
+      };
+    } catch (error) {
+      console.error('Failed to create Odoo customer metafield:', error);
+      throw error;
+    }
+  }
+
+  async updateCustomerMetafield(metafieldId: string, metafieldData: Partial<OdooCustomerMetafield>): Promise<OdooCustomerMetafield> {
+    try {
+      const response = await this.request('/web/dataset/call_kw/ir.model.data/write', 'POST', {
+        model: 'ir.model.data',
+        method: 'write',
+        args: [[parseInt(metafieldId)], {
+          name: metafieldData.key,
+          module: metafieldData.namespace
+        }]
+      });
+      
+      return {
+        id: metafieldId,
+        partner_id: metafieldData.partner_id!,
+        namespace: metafieldData.namespace!,
+        key: metafieldData.key!,
+        value: metafieldData.value!,
+        description: metafieldData.description
+      };
+    } catch (error) {
+      console.error('Failed to update Odoo customer metafield:', error);
+      throw error;
+    }
+  }
+
+  async getCustomerMetafieldByKey(customerId: string, namespace: string, key: string): Promise<OdooCustomerMetafield | undefined> {
+    try {
+      const response = await this.request('/web/dataset/call_kw/ir.model.data/search_read', 'POST', {
+        model: 'ir.model.data',
+        method: 'search_read',
+        args: [[
+          ['model', '=', 'res.partner'], 
+          ['res_id', '=', parseInt(customerId)],
+          ['module', '=', namespace],
+          ['name', '=', key]
+        ]],
+        kwargs: {
+          fields: ['id', 'name', 'module', 'res_id'],
+          limit: 1
+        }
+      });
+      
+      const result = response.result?.[0];
+      if (!result) return undefined;
+      
+      return {
+        id: result.id.toString(),
+        partner_id: result.res_id,
+        namespace: result.module,
+        key: result.name,
+        value: `${result.module}.${result.name}`,
+        description: `External ID: ${result.name}`
+      };
+    } catch (error) {
+      console.error('Failed to get Odoo customer metafield by key:', error);
+      throw error;
+    }
+  }
+
+  async deleteCustomerMetafield(metafieldId: string): Promise<void> {
+    try {
+      await this.request('/web/dataset/call_kw/ir.model.data/unlink', 'POST', {
+        model: 'ir.model.data',
+        method: 'unlink',
+        args: [[parseInt(metafieldId)]]
+      });
+    } catch (error) {
+      console.error('Failed to delete Odoo customer metafield:', error);
       throw error;
     }
   }

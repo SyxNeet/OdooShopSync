@@ -6,7 +6,7 @@ import { z } from "zod";
 // Enums
 export const syncDirectionEnum = pgEnum('sync_direction', ['odoo_to_shopify', 'shopify_to_odoo', 'bidirectional']);
 export const syncStatusEnum = pgEnum('sync_status', ['pending', 'in_progress', 'success', 'failed', 'cancelled']);
-export const entityTypeEnum = pgEnum('entity_type', ['orders', 'products', 'stock', 'customers', 'prices', 'payments', 'fulfillments', 'refunds']);
+export const entityTypeEnum = pgEnum('entity_type', ['orders', 'products', 'product_variants', 'product_attributes', 'product_images', 'product_categories', 'stock', 'customers', 'prices', 'payments', 'fulfillments', 'refunds']);
 export const webhookStatusEnum = pgEnum('webhook_status', ['received', 'processing', 'success', 'failed', 'retry_scheduled']);
 export const fulfillmentStatusEnum = pgEnum('fulfillment_status', ['pending', 'partial', 'fulfilled', 'cancelled']);
 export const paymentStatusEnum = pgEnum('payment_status', ['pending', 'authorized', 'paid', 'partially_paid', 'refunded', 'voided']);
@@ -190,6 +190,142 @@ export const refunds = pgTable("refunds", {
   };
 });
 
+// Products table - SRS: Core product data synchronization
+export const products = pgTable("products", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  shopifyId: text("shopify_id").unique(), // SRS: x_shopify_product_id
+  odooId: text("odoo_id").unique(), // Odoo product.product ID
+  title: text("title").notNull(),
+  description: text("description"),
+  productType: text("product_type"), // Category/type
+  vendor: text("vendor"), // Brand/manufacturer
+  tags: text("tags"), // Comma-separated tags
+  handle: text("handle"), // URL handle
+  status: text("status").default('active'), // active, archived, draft
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+// Product variants table - SRS: Variant-specific data (SKU, price, inventory)
+export const productVariants = pgTable("product_variants", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  productId: varchar("product_id").notNull().references(() => products.id, { onDelete: 'cascade' }),
+  shopifyVariantId: text("shopify_variant_id").unique(), // SRS: x_shopify_variant_id
+  odooVariantId: text("odoo_variant_id").unique(), // Odoo product.product ID for variant
+  title: text("title").notNull(),
+  sku: text("sku").unique(), // Stock keeping unit
+  barcode: text("barcode"),
+  price: text("price").notNull(), // Using text to preserve exact decimal values
+  compareAtPrice: text("compare_at_price"), // Original/MSRP price
+  weight: text("weight"), // Weight in grams
+  weightUnit: text("weight_unit").default('kg'),
+  inventoryQuantity: integer("inventory_quantity").default(0),
+  inventoryPolicy: text("inventory_policy").default('deny'), // deny, continue
+  fulfillmentService: text("fulfillment_service").default('manual'),
+  inventoryManagement: text("inventory_management"), // shopify, null
+  position: integer("position").default(1),
+  requiresShipping: boolean("requires_shipping").default(true),
+  taxable: boolean("taxable").default(true),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+// Product attributes table - SRS: Variant attributes (color, size, material, etc.)
+export const productAttributes = pgTable("product_attributes", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  variantId: varchar("variant_id").notNull().references(() => productVariants.id, { onDelete: 'cascade' }),
+  name: text("name").notNull(), // option1, option2, option3 (Shopify) or attribute name
+  value: text("value").notNull(), // Red, Large, Cotton, etc.
+  position: integer("position").default(1), // For ordering
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+// Product images table - SRS: Product image synchronization
+export const productImages = pgTable("product_images", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  productId: varchar("product_id").notNull().references(() => products.id, { onDelete: 'cascade' }),
+  shopifyImageId: text("shopify_image_id").unique(), // Shopify image ID
+  src: text("src").notNull(), // Image URL
+  altText: text("alt_text"), // Alt text for accessibility
+  position: integer("position").default(1), // Display order
+  width: integer("width"),
+  height: integer("height"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+// Product categories table - SRS: Category hierarchy synchronization
+export const productCategories = pgTable("product_categories", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  shopifyCollectionId: text("shopify_collection_id").unique(), // Shopify collection ID
+  odooCategId: text("odoo_categ_id").unique(), // Odoo product.category ID
+  name: text("name").notNull(),
+  description: text("description"),
+  handle: text("handle"), // URL handle
+  parentId: varchar("parent_id"), // Will be set up as foreign key in relations
+  sortOrder: integer("sort_order").default(0),
+  isActive: boolean("is_active").default(true),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+// Product category assignments table - Many-to-many relationship
+export const productCategoryAssignments = pgTable("product_category_assignments", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  productId: varchar("product_id").notNull().references(() => products.id, { onDelete: 'cascade' }),
+  categoryId: varchar("category_id").notNull().references(() => productCategories.id, { onDelete: 'cascade' }),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (table) => {
+  return {
+    uniqueProductCategory: unique().on(table.productId, table.categoryId),
+  };
+});
+
+// Customer addresses table - SRS: Customer address synchronization
+export const customerAddresses = pgTable("customer_addresses", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  shopifyCustomerId: text("shopify_customer_id").notNull(), // SRS: Associated Shopify customer ID
+  odooPartnerId: text("odoo_partner_id"), // Linked Odoo res.partner ID for address
+  shopifyAddressId: text("shopify_address_id").unique(), // SRS: Shopify address ID
+  firstName: text("first_name"),
+  lastName: text("last_name"),
+  company: text("company"),
+  address1: text("address1").notNull(),
+  address2: text("address2"),
+  city: text("city").notNull(),
+  province: text("province"), // State/Province
+  provinceCode: text("province_code"), // State/Province code
+  country: text("country").notNull(),
+  countryCode: text("country_code").notNull(), // ISO country code
+  zip: text("zip").notNull(),
+  phone: text("phone"),
+  name: text("name"), // Full name
+  countryName: text("country_name"), // Full country name
+  isDefault: boolean("is_default").default(false), // Default address flag
+  addressType: text("address_type"), // billing, shipping, both
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+// Customer metafields table - SRS: Customer metafield synchronization including odoo.external_id
+export const customerMetafields = pgTable("customer_metafields", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  shopifyCustomerId: text("shopify_customer_id").notNull(), // SRS: Associated Shopify customer ID
+  shopifyMetafieldId: text("shopify_metafield_id").unique(), // SRS: Shopify metafield ID
+  namespace: text("namespace").notNull(), // e.g., "odoo", "custom", "global"
+  key: text("key").notNull(), // e.g., "external_id", "customer_group"
+  value: text("value").notNull(), // Metafield value
+  valueType: text("value_type").notNull(), // string, integer, json_string, etc.
+  description: text("description"), // Optional description
+  ownerResource: text("owner_resource").default('customer'), // Always 'customer' for customer metafields
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, (table) => {
+  return {
+    uniqueCustomerNamespaceKey: unique().on(table.shopifyCustomerId, table.namespace, table.key),
+  };
+});
+
 // System statistics table
 export const systemStats = pgTable("system_stats", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
@@ -211,6 +347,54 @@ export const syncLogsRelations = relations(syncLogs, ({ one }) => ({
   operation: one(syncOperations, {
     fields: [syncLogs.operationId],
     references: [syncOperations.id],
+  }),
+}));
+
+export const productsRelations = relations(products, ({ many }) => ({
+  variants: many(productVariants),
+  images: many(productImages),
+  categoryAssignments: many(productCategoryAssignments),
+}));
+
+export const productVariantsRelations = relations(productVariants, ({ one, many }) => ({
+  product: one(products, {
+    fields: [productVariants.productId],
+    references: [products.id],
+  }),
+  attributes: many(productAttributes),
+}));
+
+export const productAttributesRelations = relations(productAttributes, ({ one }) => ({
+  variant: one(productVariants, {
+    fields: [productAttributes.variantId],
+    references: [productVariants.id],
+  }),
+}));
+
+export const productImagesRelations = relations(productImages, ({ one }) => ({
+  product: one(products, {
+    fields: [productImages.productId],
+    references: [products.id],
+  }),
+}));
+
+export const productCategoriesRelations = relations(productCategories, ({ one, many }) => ({
+  parent: one(productCategories, {
+    fields: [productCategories.parentId],
+    references: [productCategories.id],
+  }),
+  children: many(productCategories),
+  productAssignments: many(productCategoryAssignments),
+}));
+
+export const productCategoryAssignmentsRelations = relations(productCategoryAssignments, ({ one }) => ({
+  product: one(products, {
+    fields: [productCategoryAssignments.productId],
+    references: [products.id],
+  }),
+  category: one(productCategories, {
+    fields: [productCategoryAssignments.categoryId],
+    references: [productCategories.id],
   }),
 }));
 
@@ -275,6 +459,52 @@ export const insertSystemStatsSchema = createInsertSchema(systemStats).omit({
   date: true,
 });
 
+export const insertProductSchema = createInsertSchema(products).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const insertProductVariantSchema = createInsertSchema(productVariants).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const insertProductAttributeSchema = createInsertSchema(productAttributes).omit({
+  id: true,
+  createdAt: true,
+});
+
+export const insertProductImageSchema = createInsertSchema(productImages).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const insertProductCategorySchema = createInsertSchema(productCategories).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const insertProductCategoryAssignmentSchema = createInsertSchema(productCategoryAssignments).omit({
+  id: true,
+  createdAt: true,
+});
+
+export const insertCustomerAddressSchema = createInsertSchema(customerAddresses).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const insertCustomerMetafieldSchema = createInsertSchema(customerMetafields).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
 // Types
 export type User = typeof users.$inferSelect;
 export type InsertUser = z.infer<typeof insertUserSchema>;
@@ -308,3 +538,27 @@ export type InsertRefund = z.infer<typeof insertRefundSchema>;
 
 export type SystemStats = typeof systemStats.$inferSelect;
 export type InsertSystemStats = z.infer<typeof insertSystemStatsSchema>;
+
+export type Product = typeof products.$inferSelect;
+export type InsertProduct = z.infer<typeof insertProductSchema>;
+
+export type ProductVariant = typeof productVariants.$inferSelect;
+export type InsertProductVariant = z.infer<typeof insertProductVariantSchema>;
+
+export type ProductAttribute = typeof productAttributes.$inferSelect;
+export type InsertProductAttribute = z.infer<typeof insertProductAttributeSchema>;
+
+export type ProductImage = typeof productImages.$inferSelect;
+export type InsertProductImage = z.infer<typeof insertProductImageSchema>;
+
+export type ProductCategory = typeof productCategories.$inferSelect;
+export type InsertProductCategory = z.infer<typeof insertProductCategorySchema>;
+
+export type ProductCategoryAssignment = typeof productCategoryAssignments.$inferSelect;
+export type InsertProductCategoryAssignment = z.infer<typeof insertProductCategoryAssignmentSchema>;
+
+export type CustomerAddress = typeof customerAddresses.$inferSelect;
+export type InsertCustomerAddress = z.infer<typeof insertCustomerAddressSchema>;
+
+export type CustomerMetafield = typeof customerMetafields.$inferSelect;
+export type InsertCustomerMetafield = z.infer<typeof insertCustomerMetafieldSchema>;

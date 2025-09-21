@@ -1,15 +1,21 @@
 import { 
   users, syncConfigurations, syncOperations, syncLogs, connectionStatus, entityMappings, 
   webhookDeliveries, payments, fulfillments, refunds, systemStats,
+  products, productVariants, productAttributes, productImages, productCategories, productCategoryAssignments,
+  customerAddresses, customerMetafields,
   type User, type InsertUser, type SyncConfiguration, type InsertSyncConfiguration,
   type SyncOperation, type InsertSyncOperation, type SyncLog, type InsertSyncLog,
   type ConnectionStatus, type InsertConnectionStatus, type EntityMapping, type InsertEntityMapping,
   type WebhookDelivery, type InsertWebhookDelivery, type Payment, type InsertPayment,
   type Fulfillment, type InsertFulfillment, type Refund, type InsertRefund, 
-  type SystemStats, type InsertSystemStats
+  type SystemStats, type InsertSystemStats, type Product, type InsertProduct,
+  type ProductVariant, type InsertProductVariant, type ProductAttribute, type InsertProductAttribute,
+  type ProductImage, type InsertProductImage, type ProductCategory, type InsertProductCategory,
+  type ProductCategoryAssignment, type InsertProductCategoryAssignment,
+  type CustomerAddress, type InsertCustomerAddress, type CustomerMetafield, type InsertCustomerMetafield
 } from "@shared/schema";
 import { db } from "./db";
-import { eq, desc, and, gte, lte } from "drizzle-orm";
+import { eq, desc, and, gte, lte, isNull } from "drizzle-orm";
 
 export interface IStorage {
   // User methods
@@ -84,6 +90,74 @@ export interface IStorage {
   // System stats methods
   getSystemStats(): Promise<SystemStats | undefined>;
   updateSystemStats(stats: Partial<SystemStats>): Promise<SystemStats>;
+
+  // Product methods
+  createProduct(product: InsertProduct): Promise<Product>;
+  getProduct(id: string): Promise<Product | undefined>;
+  getProducts(limit?: number, offset?: number): Promise<Product[]>;
+  getProductByShopifyId(shopifyId: string): Promise<Product | undefined>;
+  getProductByOdooId(odooId: string): Promise<Product | undefined>;
+  updateProduct(id: string, updates: Partial<Product>): Promise<Product>;
+  deleteProduct(id: string): Promise<void>;
+
+  // Product variant methods
+  createProductVariant(variant: InsertProductVariant): Promise<ProductVariant>;
+  getProductVariant(id: string): Promise<ProductVariant | undefined>;
+  getProductVariants(productId?: string, limit?: number, offset?: number): Promise<ProductVariant[]>;
+  getProductVariantByShopifyId(shopifyVariantId: string): Promise<ProductVariant | undefined>;
+  getProductVariantByOdooId(odooVariantId: string): Promise<ProductVariant | undefined>;
+  getProductVariantBySku(sku: string): Promise<ProductVariant | undefined>;
+  updateProductVariant(id: string, updates: Partial<ProductVariant>): Promise<ProductVariant>;
+  deleteProductVariant(id: string): Promise<void>;
+
+  // Product attribute methods
+  createProductAttribute(attribute: InsertProductAttribute): Promise<ProductAttribute>;
+  getProductAttribute(id: string): Promise<ProductAttribute | undefined>;
+  getProductAttributes(variantId?: string, limit?: number, offset?: number): Promise<ProductAttribute[]>;
+  updateProductAttribute(id: string, updates: Partial<ProductAttribute>): Promise<ProductAttribute>;
+  deleteProductAttribute(id: string): Promise<void>;
+
+  // Product image methods
+  createProductImage(image: InsertProductImage): Promise<ProductImage>;
+  getProductImage(id: string): Promise<ProductImage | undefined>;
+  getProductImages(productId?: string, limit?: number, offset?: number): Promise<ProductImage[]>;
+  getProductImageByShopifyId(shopifyImageId: string): Promise<ProductImage | undefined>;
+  updateProductImage(id: string, updates: Partial<ProductImage>): Promise<ProductImage>;
+  deleteProductImage(id: string): Promise<void>;
+
+  // Product category methods
+  createProductCategory(category: InsertProductCategory): Promise<ProductCategory>;
+  getProductCategory(id: string): Promise<ProductCategory | undefined>;
+  getProductCategories(parentId?: string | null, limit?: number, offset?: number): Promise<ProductCategory[]>;
+  getProductCategoryByShopifyId(shopifyCollectionId: string): Promise<ProductCategory | undefined>;
+  getProductCategoryByOdooId(odooCategId: string): Promise<ProductCategory | undefined>;
+  updateProductCategory(id: string, updates: Partial<ProductCategory>): Promise<ProductCategory>;
+  deleteProductCategory(id: string): Promise<void>;
+
+  // Product category assignment methods
+  createProductCategoryAssignment(assignment: InsertProductCategoryAssignment): Promise<ProductCategoryAssignment>;
+  getProductCategoryAssignment(id: string): Promise<ProductCategoryAssignment | undefined>;
+  getProductCategoryAssignments(productId?: string, categoryId?: string): Promise<ProductCategoryAssignment[]>;
+  deleteProductCategoryAssignment(id: string): Promise<void>;
+  getCategoriesForProduct(productId: string): Promise<ProductCategory[]>;
+  getProductsByCategory(categoryId: string): Promise<Product[]>;
+
+  // Customer address methods - SRS: Customer address synchronization
+  createCustomerAddress(address: InsertCustomerAddress): Promise<CustomerAddress>;
+  getCustomerAddress(id: string): Promise<CustomerAddress | undefined>;
+  getCustomerAddresses(customerId: string, limit?: number, offset?: number): Promise<CustomerAddress[]>;
+  getCustomerAddressByShopifyId(shopifyAddressId: string): Promise<CustomerAddress | undefined>;
+  updateCustomerAddress(id: string, updates: Partial<CustomerAddress>): Promise<CustomerAddress>;
+  deleteCustomerAddress(id: string): Promise<void>;
+
+  // Customer metafield methods - SRS: Customer metafield synchronization including odoo.external_id
+  createCustomerMetafield(metafield: InsertCustomerMetafield): Promise<CustomerMetafield>;
+  getCustomerMetafield(id: string): Promise<CustomerMetafield | undefined>;
+  getCustomerMetafields(customerId: string, limit?: number, offset?: number): Promise<CustomerMetafield[]>;
+  getCustomerMetafieldByShopifyId(shopifyMetafieldId: string): Promise<CustomerMetafield | undefined>;
+  getCustomerMetafieldByKey(customerId: string, namespace: string, key: string): Promise<CustomerMetafield | undefined>;
+  updateCustomerMetafield(id: string, updates: Partial<CustomerMetafield>): Promise<CustomerMetafield>;
+  deleteCustomerMetafield(id: string): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -511,6 +585,379 @@ export class DatabaseStorage implements IStorage {
         .returning();
       return created;
     }
+  }
+
+  // Product methods
+  async createProduct(product: InsertProduct): Promise<Product> {
+    const [created] = await db.insert(products).values(product).returning();
+    return created;
+  }
+
+  async getProduct(id: string): Promise<Product | undefined> {
+    const [product] = await db.select().from(products).where(eq(products.id, id));
+    return product || undefined;
+  }
+
+  async getProducts(limit: number = 100, offset: number = 0): Promise<Product[]> {
+    return await db.select().from(products)
+      .orderBy(desc(products.createdAt))
+      .limit(limit)
+      .offset(offset);
+  }
+
+  async getProductByShopifyId(shopifyId: string): Promise<Product | undefined> {
+    const [product] = await db.select().from(products)
+      .where(eq(products.shopifyId, shopifyId));
+    return product || undefined;
+  }
+
+  async getProductByOdooId(odooId: string): Promise<Product | undefined> {
+    const [product] = await db.select().from(products)
+      .where(eq(products.odooId, odooId));
+    return product || undefined;
+  }
+
+  async updateProduct(id: string, updates: Partial<Product>): Promise<Product> {
+    const [updated] = await db.update(products)
+      .set({ ...updates, updatedAt: new Date() })
+      .where(eq(products.id, id))
+      .returning();
+    return updated;
+  }
+
+  async deleteProduct(id: string): Promise<void> {
+    await db.delete(products).where(eq(products.id, id));
+  }
+
+  // Product variant methods
+  async createProductVariant(variant: InsertProductVariant): Promise<ProductVariant> {
+    const [created] = await db.insert(productVariants).values(variant).returning();
+    return created;
+  }
+
+  async getProductVariant(id: string): Promise<ProductVariant | undefined> {
+    const [variant] = await db.select().from(productVariants).where(eq(productVariants.id, id));
+    return variant || undefined;
+  }
+
+  async getProductVariants(productId?: string, limit: number = 100, offset: number = 0): Promise<ProductVariant[]> {
+    const query = db.select().from(productVariants);
+    if (productId) {
+      query.where(eq(productVariants.productId, productId));
+    }
+    return await query
+      .orderBy(desc(productVariants.createdAt))
+      .limit(limit)
+      .offset(offset);
+  }
+
+  async getProductVariantByShopifyId(shopifyVariantId: string): Promise<ProductVariant | undefined> {
+    const [variant] = await db.select().from(productVariants)
+      .where(eq(productVariants.shopifyVariantId, shopifyVariantId));
+    return variant || undefined;
+  }
+
+  async getProductVariantByOdooId(odooVariantId: string): Promise<ProductVariant | undefined> {
+    const [variant] = await db.select().from(productVariants)
+      .where(eq(productVariants.odooVariantId, odooVariantId));
+    return variant || undefined;
+  }
+
+  async getProductVariantBySku(sku: string): Promise<ProductVariant | undefined> {
+    const [variant] = await db.select().from(productVariants)
+      .where(eq(productVariants.sku, sku));
+    return variant || undefined;
+  }
+
+  async updateProductVariant(id: string, updates: Partial<ProductVariant>): Promise<ProductVariant> {
+    const [updated] = await db.update(productVariants)
+      .set({ ...updates, updatedAt: new Date() })
+      .where(eq(productVariants.id, id))
+      .returning();
+    return updated;
+  }
+
+  async deleteProductVariant(id: string): Promise<void> {
+    await db.delete(productVariants).where(eq(productVariants.id, id));
+  }
+
+  // Product attribute methods
+  async createProductAttribute(attribute: InsertProductAttribute): Promise<ProductAttribute> {
+    const [created] = await db.insert(productAttributes).values(attribute).returning();
+    return created;
+  }
+
+  async getProductAttribute(id: string): Promise<ProductAttribute | undefined> {
+    const [attribute] = await db.select().from(productAttributes).where(eq(productAttributes.id, id));
+    return attribute || undefined;
+  }
+
+  async getProductAttributes(variantId?: string, limit: number = 100, offset: number = 0): Promise<ProductAttribute[]> {
+    const query = db.select().from(productAttributes);
+    if (variantId) {
+      query.where(eq(productAttributes.variantId, variantId));
+    }
+    return await query
+      .orderBy(desc(productAttributes.createdAt))
+      .limit(limit)
+      .offset(offset);
+  }
+
+  async updateProductAttribute(id: string, updates: Partial<ProductAttribute>): Promise<ProductAttribute> {
+    const [updated] = await db.update(productAttributes)
+      .set({ ...updates })
+      .where(eq(productAttributes.id, id))
+      .returning();
+    return updated;
+  }
+
+  async deleteProductAttribute(id: string): Promise<void> {
+    await db.delete(productAttributes).where(eq(productAttributes.id, id));
+  }
+
+  // Product image methods
+  async createProductImage(image: InsertProductImage): Promise<ProductImage> {
+    const [created] = await db.insert(productImages).values(image).returning();
+    return created;
+  }
+
+  async getProductImage(id: string): Promise<ProductImage | undefined> {
+    const [image] = await db.select().from(productImages).where(eq(productImages.id, id));
+    return image || undefined;
+  }
+
+  async getProductImages(productId?: string, limit: number = 100, offset: number = 0): Promise<ProductImage[]> {
+    const query = db.select().from(productImages);
+    if (productId) {
+      query.where(eq(productImages.productId, productId));
+    }
+    return await query
+      .orderBy(desc(productImages.createdAt))
+      .limit(limit)
+      .offset(offset);
+  }
+
+  async getProductImageByShopifyId(shopifyImageId: string): Promise<ProductImage | undefined> {
+    const [image] = await db.select().from(productImages)
+      .where(eq(productImages.shopifyImageId, shopifyImageId));
+    return image || undefined;
+  }
+
+  async updateProductImage(id: string, updates: Partial<ProductImage>): Promise<ProductImage> {
+    const [updated] = await db.update(productImages)
+      .set({ ...updates, updatedAt: new Date() })
+      .where(eq(productImages.id, id))
+      .returning();
+    return updated;
+  }
+
+  async deleteProductImage(id: string): Promise<void> {
+    await db.delete(productImages).where(eq(productImages.id, id));
+  }
+
+  // Product category methods
+  async createProductCategory(category: InsertProductCategory): Promise<ProductCategory> {
+    const [created] = await db.insert(productCategories).values(category).returning();
+    return created;
+  }
+
+  async getProductCategory(id: string): Promise<ProductCategory | undefined> {
+    const [category] = await db.select().from(productCategories).where(eq(productCategories.id, id));
+    return category || undefined;
+  }
+
+  async getProductCategories(parentId?: string | null, limit: number = 100, offset: number = 0): Promise<ProductCategory[]> {
+    const query = db.select().from(productCategories);
+    if (parentId !== undefined) {
+      if (parentId === null) {
+        // Get root categories
+        query.where(isNull(productCategories.parentId));
+      } else {
+        // Get categories with specific parent
+        query.where(eq(productCategories.parentId, parentId));
+      }
+    }
+    return await query
+      .orderBy(desc(productCategories.createdAt))
+      .limit(limit)
+      .offset(offset);
+  }
+
+  async getProductCategoryByShopifyId(shopifyCollectionId: string): Promise<ProductCategory | undefined> {
+    const [category] = await db.select().from(productCategories)
+      .where(eq(productCategories.shopifyCollectionId, shopifyCollectionId));
+    return category || undefined;
+  }
+
+  async getProductCategoryByOdooId(odooCategId: string): Promise<ProductCategory | undefined> {
+    const [category] = await db.select().from(productCategories)
+      .where(eq(productCategories.odooCategId, odooCategId));
+    return category || undefined;
+  }
+
+  async updateProductCategory(id: string, updates: Partial<ProductCategory>): Promise<ProductCategory> {
+    const [updated] = await db.update(productCategories)
+      .set({ ...updates, updatedAt: new Date() })
+      .where(eq(productCategories.id, id))
+      .returning();
+    return updated;
+  }
+
+  async deleteProductCategory(id: string): Promise<void> {
+    await db.delete(productCategories).where(eq(productCategories.id, id));
+  }
+
+  // Product category assignment methods
+  async createProductCategoryAssignment(assignment: InsertProductCategoryAssignment): Promise<ProductCategoryAssignment> {
+    const [created] = await db.insert(productCategoryAssignments).values(assignment).returning();
+    return created;
+  }
+
+  async getProductCategoryAssignment(id: string): Promise<ProductCategoryAssignment | undefined> {
+    const [assignment] = await db.select().from(productCategoryAssignments).where(eq(productCategoryAssignments.id, id));
+    return assignment || undefined;
+  }
+
+  async getProductCategoryAssignments(productId?: string, categoryId?: string): Promise<ProductCategoryAssignment[]> {
+    const query = db.select().from(productCategoryAssignments);
+    const conditions = [];
+    if (productId) {
+      conditions.push(eq(productCategoryAssignments.productId, productId));
+    }
+    if (categoryId) {
+      conditions.push(eq(productCategoryAssignments.categoryId, categoryId));
+    }
+    if (conditions.length > 0) {
+      query.where(and(...conditions));
+    }
+    return await query.orderBy(desc(productCategoryAssignments.createdAt));
+  }
+
+  async deleteProductCategoryAssignment(id: string): Promise<void> {
+    await db.delete(productCategoryAssignments).where(eq(productCategoryAssignments.id, id));
+  }
+
+  async getCategoriesForProduct(productId: string): Promise<ProductCategory[]> {
+    return await db.select({
+      id: productCategories.id,
+      shopifyCollectionId: productCategories.shopifyCollectionId,
+      odooCategId: productCategories.odooCategId,
+      name: productCategories.name,
+      description: productCategories.description,
+      handle: productCategories.handle,
+      parentId: productCategories.parentId,
+      sortOrder: productCategories.sortOrder,
+      isActive: productCategories.isActive,
+      createdAt: productCategories.createdAt,
+      updatedAt: productCategories.updatedAt,
+    })
+    .from(productCategories)
+    .innerJoin(productCategoryAssignments, eq(productCategories.id, productCategoryAssignments.categoryId))
+    .where(eq(productCategoryAssignments.productId, productId));
+  }
+
+  async getProductsByCategory(categoryId: string): Promise<Product[]> {
+    return await db.select({
+      id: products.id,
+      shopifyId: products.shopifyId,
+      odooId: products.odooId,
+      title: products.title,
+      description: products.description,
+      productType: products.productType,
+      vendor: products.vendor,
+      tags: products.tags,
+      handle: products.handle,
+      status: products.status,
+      createdAt: products.createdAt,
+      updatedAt: products.updatedAt,
+    })
+    .from(products)
+    .innerJoin(productCategoryAssignments, eq(products.id, productCategoryAssignments.productId))
+    .where(eq(productCategoryAssignments.categoryId, categoryId));
+  }
+
+  // Customer address methods - SRS: Customer address synchronization
+  async createCustomerAddress(address: InsertCustomerAddress): Promise<CustomerAddress> {
+    const [created] = await db.insert(customerAddresses).values(address).returning();
+    return created;
+  }
+
+  async getCustomerAddress(id: string): Promise<CustomerAddress | undefined> {
+    const [address] = await db.select().from(customerAddresses).where(eq(customerAddresses.id, id));
+    return address || undefined;
+  }
+
+  async getCustomerAddresses(customerId: string, limit: number = 50, offset: number = 0): Promise<CustomerAddress[]> {
+    return await db.select().from(customerAddresses)
+      .where(eq(customerAddresses.shopifyCustomerId, customerId))
+      .limit(limit)
+      .offset(offset)
+      .orderBy(desc(customerAddresses.createdAt));
+  }
+
+  async getCustomerAddressByShopifyId(shopifyAddressId: string): Promise<CustomerAddress | undefined> {
+    const [address] = await db.select().from(customerAddresses)
+      .where(eq(customerAddresses.shopifyAddressId, shopifyAddressId));
+    return address || undefined;
+  }
+
+  async updateCustomerAddress(id: string, updates: Partial<CustomerAddress>): Promise<CustomerAddress> {
+    const [updated] = await db.update(customerAddresses)
+      .set({ ...updates, updatedAt: new Date() })
+      .where(eq(customerAddresses.id, id))
+      .returning();
+    return updated;
+  }
+
+  async deleteCustomerAddress(id: string): Promise<void> {
+    await db.delete(customerAddresses).where(eq(customerAddresses.id, id));
+  }
+
+  // Customer metafield methods - SRS: Customer metafield synchronization including odoo.external_id
+  async createCustomerMetafield(metafield: InsertCustomerMetafield): Promise<CustomerMetafield> {
+    const [created] = await db.insert(customerMetafields).values(metafield).returning();
+    return created;
+  }
+
+  async getCustomerMetafield(id: string): Promise<CustomerMetafield | undefined> {
+    const [metafield] = await db.select().from(customerMetafields).where(eq(customerMetafields.id, id));
+    return metafield || undefined;
+  }
+
+  async getCustomerMetafields(customerId: string, limit: number = 50, offset: number = 0): Promise<CustomerMetafield[]> {
+    return await db.select().from(customerMetafields)
+      .where(eq(customerMetafields.shopifyCustomerId, customerId))
+      .limit(limit)
+      .offset(offset)
+      .orderBy(desc(customerMetafields.createdAt));
+  }
+
+  async getCustomerMetafieldByShopifyId(shopifyMetafieldId: string): Promise<CustomerMetafield | undefined> {
+    const [metafield] = await db.select().from(customerMetafields)
+      .where(eq(customerMetafields.shopifyMetafieldId, shopifyMetafieldId));
+    return metafield || undefined;
+  }
+
+  async getCustomerMetafieldByKey(customerId: string, namespace: string, key: string): Promise<CustomerMetafield | undefined> {
+    const [metafield] = await db.select().from(customerMetafields)
+      .where(and(
+        eq(customerMetafields.shopifyCustomerId, customerId),
+        eq(customerMetafields.namespace, namespace),
+        eq(customerMetafields.key, key)
+      ));
+    return metafield || undefined;
+  }
+
+  async updateCustomerMetafield(id: string, updates: Partial<CustomerMetafield>): Promise<CustomerMetafield> {
+    const [updated] = await db.update(customerMetafields)
+      .set({ ...updates, updatedAt: new Date() })
+      .where(eq(customerMetafields.id, id))
+      .returning();
+    return updated;
+  }
+
+  async deleteCustomerMetafield(id: string): Promise<void> {
+    await db.delete(customerMetafields).where(eq(customerMetafields.id, id));
   }
 }
 
