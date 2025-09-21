@@ -6,8 +6,11 @@ import { z } from "zod";
 // Enums
 export const syncDirectionEnum = pgEnum('sync_direction', ['odoo_to_shopify', 'shopify_to_odoo', 'bidirectional']);
 export const syncStatusEnum = pgEnum('sync_status', ['pending', 'in_progress', 'success', 'failed', 'cancelled']);
-export const entityTypeEnum = pgEnum('entity_type', ['orders', 'products', 'stock', 'customers', 'prices']);
+export const entityTypeEnum = pgEnum('entity_type', ['orders', 'products', 'stock', 'customers', 'prices', 'payments', 'fulfillments', 'refunds']);
 export const webhookStatusEnum = pgEnum('webhook_status', ['received', 'processing', 'success', 'failed', 'retry_scheduled']);
+export const fulfillmentStatusEnum = pgEnum('fulfillment_status', ['pending', 'partial', 'fulfilled', 'cancelled']);
+export const paymentStatusEnum = pgEnum('payment_status', ['pending', 'authorized', 'paid', 'partially_paid', 'refunded', 'voided']);
+export const refundStatusEnum = pgEnum('refund_status', ['pending', 'success', 'failure', 'error']);
 
 // Users table
 export const users = pgTable("users", {
@@ -116,6 +119,77 @@ export const webhookDeliveries = pgTable("webhook_deliveries", {
   };
 });
 
+// Payments table - SRS: Shopify payment transactions → Odoo account.payment
+export const payments = pgTable("payments", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  orderId: varchar("order_id"), // Associated order ID
+  shopifyTransactionId: text("shopify_transaction_id").notNull(), // SRS: x_shopify_tx_id
+  odooPaymentId: text("odoo_payment_id"), // Linked Odoo account.payment ID
+  paymentMethod: text("payment_method"), // credit_card, paypal, etc.
+  status: paymentStatusEnum("status").notNull(),
+  amount: text("amount").notNull(), // Using text to preserve exact decimal values
+  currency: text("currency").notNull(),
+  gateway: text("gateway"), // Shopify payment gateway
+  kind: text("kind"), // authorization, capture, sale, refund, void
+  test: boolean("test").default(false),
+  processedAt: timestamp("processed_at"),
+  parentId: text("parent_id"), // For related transactions
+  errorCode: text("error_code"),
+  message: text("message"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, (table) => {
+  return {
+    uniqueShopifyTx: unique().on(table.shopifyTransactionId),
+  };
+});
+
+// Fulfillments table - SRS: Shopify fulfillments → Odoo stock.picking
+export const fulfillments = pgTable("fulfillments", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  orderId: varchar("order_id"), // Associated order ID
+  shopifyFulfillmentId: text("shopify_fulfillment_id").notNull(), // SRS: x_shopify_fulfillment_id
+  odooPickingId: text("odoo_picking_id"), // Linked Odoo stock.picking ID
+  status: fulfillmentStatusEnum("status").notNull(),
+  trackingCompany: text("tracking_company"),
+  trackingNumber: text("tracking_number"),
+  trackingUrls: json("tracking_urls"), // Array of tracking URLs
+  notifyCustomer: boolean("notify_customer").default(false),
+  lineItems: json("line_items"), // Array of line items fulfilled
+  shipmentStatus: text("shipment_status"), // delivered, in_transit, etc.
+  locationId: text("location_id"), // Shopify location/warehouse
+  service: text("service"), // shipping service
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, (table) => {
+  return {
+    uniqueShopifyFulfillment: unique().on(table.shopifyFulfillmentId),
+  };
+});
+
+// Refunds table - SRS: Shopify refunds → Odoo account.move (credit note)
+export const refunds = pgTable("refunds", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  orderId: varchar("order_id"), // Associated order ID
+  shopifyRefundId: text("shopify_refund_id").notNull(), // SRS: x_shopify_refund_id
+  odooMoveId: text("odoo_move_id"), // Linked Odoo account.move (credit note) ID
+  status: refundStatusEnum("status").notNull(),
+  amount: text("amount").notNull(), // Total refund amount
+  currency: text("currency").notNull(),
+  reason: text("reason"), // defective, duplicate, fraud, other
+  note: text("note"), // Internal note
+  restock: boolean("restock").default(false), // Whether to restock items
+  refundLineItems: json("refund_line_items"), // Items being refunded
+  transactions: json("transactions"), // Associated refund transactions
+  processedAt: timestamp("processed_at"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, (table) => {
+  return {
+    uniqueShopifyRefund: unique().on(table.shopifyRefundId),
+  };
+});
+
 // System statistics table
 export const systemStats = pgTable("system_stats", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
@@ -178,6 +252,24 @@ export const insertWebhookDeliverySchema = createInsertSchema(webhookDeliveries)
   updatedAt: true,
 });
 
+export const insertPaymentSchema = createInsertSchema(payments).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const insertFulfillmentSchema = createInsertSchema(fulfillments).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const insertRefundSchema = createInsertSchema(refunds).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
 export const insertSystemStatsSchema = createInsertSchema(systemStats).omit({
   id: true,
   date: true,
@@ -204,6 +296,15 @@ export type InsertEntityMapping = z.infer<typeof insertEntityMappingSchema>;
 
 export type WebhookDelivery = typeof webhookDeliveries.$inferSelect;
 export type InsertWebhookDelivery = z.infer<typeof insertWebhookDeliverySchema>;
+
+export type Payment = typeof payments.$inferSelect;
+export type InsertPayment = z.infer<typeof insertPaymentSchema>;
+
+export type Fulfillment = typeof fulfillments.$inferSelect;
+export type InsertFulfillment = z.infer<typeof insertFulfillmentSchema>;
+
+export type Refund = typeof refunds.$inferSelect;
+export type InsertRefund = z.infer<typeof insertRefundSchema>;
 
 export type SystemStats = typeof systemStats.$inferSelect;
 export type InsertSystemStats = z.infer<typeof insertSystemStatsSchema>;

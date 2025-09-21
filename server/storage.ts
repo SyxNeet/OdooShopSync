@@ -1,9 +1,12 @@
 import { 
-  users, syncConfigurations, syncOperations, syncLogs, connectionStatus, entityMappings, webhookDeliveries, systemStats,
+  users, syncConfigurations, syncOperations, syncLogs, connectionStatus, entityMappings, 
+  webhookDeliveries, payments, fulfillments, refunds, systemStats,
   type User, type InsertUser, type SyncConfiguration, type InsertSyncConfiguration,
   type SyncOperation, type InsertSyncOperation, type SyncLog, type InsertSyncLog,
   type ConnectionStatus, type InsertConnectionStatus, type EntityMapping, type InsertEntityMapping,
-  type WebhookDelivery, type InsertWebhookDelivery, type SystemStats, type InsertSystemStats
+  type WebhookDelivery, type InsertWebhookDelivery, type Payment, type InsertPayment,
+  type Fulfillment, type InsertFulfillment, type Refund, type InsertRefund, 
+  type SystemStats, type InsertSystemStats
 } from "@shared/schema";
 import { db } from "./db";
 import { eq, desc, and, gte, lte } from "drizzle-orm";
@@ -50,6 +53,30 @@ export interface IStorage {
   getWebhookDeliveries(limit?: number, status?: string): Promise<WebhookDelivery[]>;
   getWebhooksForRetry(limit?: number): Promise<WebhookDelivery[]>;
   updateWebhookAttempt(id: string, attemptCount: number, lastError?: string, nextRetryAt?: Date): Promise<WebhookDelivery>;
+
+  // Payment methods
+  createPayment(payment: InsertPayment): Promise<Payment>;
+  getPayment(id: string): Promise<Payment | undefined>;
+  getPaymentByShopifyId(shopifyTransactionId: string): Promise<Payment | undefined>;
+  updatePayment(id: string, updates: Partial<Payment>): Promise<Payment>;
+  deletePayment(id: string): Promise<void>;
+  getPaymentsByOrder(orderId: string): Promise<Payment[]>;
+
+  // Fulfillment methods
+  createFulfillment(fulfillment: InsertFulfillment): Promise<Fulfillment>;
+  getFulfillment(id: string): Promise<Fulfillment | undefined>;
+  getFulfillmentByShopifyId(shopifyFulfillmentId: string): Promise<Fulfillment | undefined>;
+  updateFulfillment(id: string, updates: Partial<Fulfillment>): Promise<Fulfillment>;
+  deleteFulfillment(id: string): Promise<void>;
+  getFulfillmentsByOrder(orderId: string): Promise<Fulfillment[]>;
+
+  // Refund methods
+  createRefund(refund: InsertRefund): Promise<Refund>;
+  getRefund(id: string): Promise<Refund | undefined>;
+  getRefundByShopifyId(shopifyRefundId: string): Promise<Refund | undefined>;
+  updateRefund(id: string, updates: Partial<Refund>): Promise<Refund>;
+  deleteRefund(id: string): Promise<void>;
+  getRefundsByOrder(orderId: string): Promise<Refund[]>;
 
   // System stats methods
   getSystemStats(): Promise<SystemStats | undefined>;
@@ -326,6 +353,111 @@ export class DatabaseStorage implements IStorage {
       .where(eq(webhookDeliveries.id, id))
       .returning();
     return updated;
+  }
+
+  // Payment methods
+  async createPayment(payment: InsertPayment): Promise<Payment> {
+    const [created] = await db.insert(payments).values(payment).returning();
+    return created;
+  }
+
+  async getPayment(id: string): Promise<Payment | undefined> {
+    const [payment] = await db.select().from(payments).where(eq(payments.id, id));
+    return payment || undefined;
+  }
+
+  async getPaymentByShopifyId(shopifyTransactionId: string): Promise<Payment | undefined> {
+    const [payment] = await db.select().from(payments)
+      .where(eq(payments.shopifyTransactionId, shopifyTransactionId));
+    return payment || undefined;
+  }
+
+  async updatePayment(id: string, updates: Partial<Payment>): Promise<Payment> {
+    const [updated] = await db.update(payments)
+      .set({ ...updates, updatedAt: new Date() })
+      .where(eq(payments.id, id))
+      .returning();
+    return updated;
+  }
+
+  async deletePayment(id: string): Promise<void> {
+    await db.delete(payments).where(eq(payments.id, id));
+  }
+
+  async getPaymentsByOrder(orderId: string): Promise<Payment[]> {
+    return await db.select().from(payments)
+      .where(eq(payments.orderId, orderId))
+      .orderBy(desc(payments.createdAt));
+  }
+
+  // Fulfillment methods
+  async createFulfillment(fulfillment: InsertFulfillment): Promise<Fulfillment> {
+    const [created] = await db.insert(fulfillments).values(fulfillment).returning();
+    return created;
+  }
+
+  async getFulfillment(id: string): Promise<Fulfillment | undefined> {
+    const [fulfillment] = await db.select().from(fulfillments).where(eq(fulfillments.id, id));
+    return fulfillment || undefined;
+  }
+
+  async getFulfillmentByShopifyId(shopifyFulfillmentId: string): Promise<Fulfillment | undefined> {
+    const [fulfillment] = await db.select().from(fulfillments)
+      .where(eq(fulfillments.shopifyFulfillmentId, shopifyFulfillmentId));
+    return fulfillment || undefined;
+  }
+
+  async updateFulfillment(id: string, updates: Partial<Fulfillment>): Promise<Fulfillment> {
+    const [updated] = await db.update(fulfillments)
+      .set({ ...updates, updatedAt: new Date() })
+      .where(eq(fulfillments.id, id))
+      .returning();
+    return updated;
+  }
+
+  async deleteFulfillment(id: string): Promise<void> {
+    await db.delete(fulfillments).where(eq(fulfillments.id, id));
+  }
+
+  async getFulfillmentsByOrder(orderId: string): Promise<Fulfillment[]> {
+    return await db.select().from(fulfillments)
+      .where(eq(fulfillments.orderId, orderId))
+      .orderBy(desc(fulfillments.createdAt));
+  }
+
+  // Refund methods
+  async createRefund(refund: InsertRefund): Promise<Refund> {
+    const [created] = await db.insert(refunds).values(refund).returning();
+    return created;
+  }
+
+  async getRefund(id: string): Promise<Refund | undefined> {
+    const [refund] = await db.select().from(refunds).where(eq(refunds.id, id));
+    return refund || undefined;
+  }
+
+  async getRefundByShopifyId(shopifyRefundId: string): Promise<Refund | undefined> {
+    const [refund] = await db.select().from(refunds)
+      .where(eq(refunds.shopifyRefundId, shopifyRefundId));
+    return refund || undefined;
+  }
+
+  async updateRefund(id: string, updates: Partial<Refund>): Promise<Refund> {
+    const [updated] = await db.update(refunds)
+      .set({ ...updates, updatedAt: new Date() })
+      .where(eq(refunds.id, id))
+      .returning();
+    return updated;
+  }
+
+  async deleteRefund(id: string): Promise<void> {
+    await db.delete(refunds).where(eq(refunds.id, id));
+  }
+
+  async getRefundsByOrder(orderId: string): Promise<Refund[]> {
+    return await db.select().from(refunds)
+      .where(eq(refunds.orderId, orderId))
+      .orderBy(desc(refunds.createdAt));
   }
 
   // System stats methods
