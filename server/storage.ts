@@ -57,6 +57,7 @@ export interface IStorage {
   // Payment methods
   createPayment(payment: InsertPayment): Promise<Payment>;
   getPayment(id: string): Promise<Payment | undefined>;
+  getPayments(limit?: number, offset?: number): Promise<Payment[]>;
   getPaymentByShopifyId(shopifyTransactionId: string): Promise<Payment | undefined>;
   updatePayment(id: string, updates: Partial<Payment>): Promise<Payment>;
   deletePayment(id: string): Promise<void>;
@@ -65,6 +66,7 @@ export interface IStorage {
   // Fulfillment methods
   createFulfillment(fulfillment: InsertFulfillment): Promise<Fulfillment>;
   getFulfillment(id: string): Promise<Fulfillment | undefined>;
+  getFulfillments(limit?: number, offset?: number): Promise<Fulfillment[]>;
   getFulfillmentByShopifyId(shopifyFulfillmentId: string): Promise<Fulfillment | undefined>;
   updateFulfillment(id: string, updates: Partial<Fulfillment>): Promise<Fulfillment>;
   deleteFulfillment(id: string): Promise<void>;
@@ -73,6 +75,7 @@ export interface IStorage {
   // Refund methods
   createRefund(refund: InsertRefund): Promise<Refund>;
   getRefund(id: string): Promise<Refund | undefined>;
+  getRefunds(limit?: number, offset?: number): Promise<Refund[]>;
   getRefundByShopifyId(shopifyRefundId: string): Promise<Refund | undefined>;
   updateRefund(id: string, updates: Partial<Refund>): Promise<Refund>;
   deleteRefund(id: string): Promise<void>;
@@ -366,6 +369,13 @@ export class DatabaseStorage implements IStorage {
     return payment || undefined;
   }
 
+  async getPayments(limit: number = 100, offset: number = 0): Promise<Payment[]> {
+    return await db.select().from(payments)
+      .orderBy(desc(payments.createdAt))
+      .limit(limit)
+      .offset(offset);
+  }
+
   async getPaymentByShopifyId(shopifyTransactionId: string): Promise<Payment | undefined> {
     const [payment] = await db.select().from(payments)
       .where(eq(payments.shopifyTransactionId, shopifyTransactionId));
@@ -401,6 +411,13 @@ export class DatabaseStorage implements IStorage {
     return fulfillment || undefined;
   }
 
+  async getFulfillments(limit: number = 100, offset: number = 0): Promise<Fulfillment[]> {
+    return await db.select().from(fulfillments)
+      .orderBy(desc(fulfillments.createdAt))
+      .limit(limit)
+      .offset(offset);
+  }
+
   async getFulfillmentByShopifyId(shopifyFulfillmentId: string): Promise<Fulfillment | undefined> {
     const [fulfillment] = await db.select().from(fulfillments)
       .where(eq(fulfillments.shopifyFulfillmentId, shopifyFulfillmentId));
@@ -434,6 +451,13 @@ export class DatabaseStorage implements IStorage {
   async getRefund(id: string): Promise<Refund | undefined> {
     const [refund] = await db.select().from(refunds).where(eq(refunds.id, id));
     return refund || undefined;
+  }
+
+  async getRefunds(limit: number = 100, offset: number = 0): Promise<Refund[]> {
+    return await db.select().from(refunds)
+      .orderBy(desc(refunds.createdAt))
+      .limit(limit)
+      .offset(offset);
   }
 
   async getRefundByShopifyId(shopifyRefundId: string): Promise<Refund | undefined> {

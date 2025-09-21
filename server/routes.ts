@@ -6,7 +6,13 @@ import { syncService } from "./services/syncService";
 import { webhookService } from "./services/webhookService";
 import { odooService } from "./services/odooService";
 import { shopifyService } from "./services/shopifyService";
-import { insertSyncConfigurationSchema, insertSyncOperationSchema } from "@shared/schema";
+import { 
+  insertSyncConfigurationSchema, 
+  insertSyncOperationSchema,
+  insertPaymentSchema,
+  insertFulfillmentSchema,
+  insertRefundSchema
+} from "@shared/schema";
 import { z } from "zod";
 import crypto from "crypto";
 
@@ -218,6 +224,279 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json(operations);
     } catch (error) {
       res.status(500).json({ message: "Failed to sync all entities" });
+    }
+  });
+
+  // ===== PAYMENTS API =====
+  
+  // Get all payments
+  app.get("/api/payments", async (req, res) => {
+    try {
+      const limit = parseInt(req.query.limit as string) || 100;
+      const offset = parseInt(req.query.offset as string) || 0;
+      const payments = await storage.getPayments(limit, offset);
+      res.json(payments);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to get payments" });
+    }
+  });
+
+  // Get payment by ID
+  app.get("/api/payments/:id", async (req, res) => {
+    try {
+      const { id } = req.params;
+      const payment = await storage.getPayment(id);
+      if (!payment) {
+        return res.status(404).json({ message: "Payment not found" });
+      }
+      res.json(payment);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to get payment" });
+    }
+  });
+
+  // Create payment
+  app.post("/api/payments", async (req, res) => {
+    try {
+      const validated = insertPaymentSchema.parse(req.body);
+      const created = await storage.createPayment(validated);
+      res.status(201).json(created);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        res.status(400).json({ message: "Invalid request data", errors: error.errors });
+      } else if ((error as any).code === '23505') {
+        // Unique constraint violation
+        res.status(409).json({ message: "Payment with this Shopify transaction ID already exists" });
+      } else {
+        res.status(500).json({ message: "Failed to create payment" });
+      }
+    }
+  });
+
+  // Update payment
+  app.put("/api/payments/:id", async (req, res) => {
+    try {
+      const { id } = req.params;
+      const validated = insertPaymentSchema.partial().parse(req.body);
+      
+      // Check if payment exists first
+      const existing = await storage.getPayment(id);
+      if (!existing) {
+        return res.status(404).json({ message: "Payment not found" });
+      }
+      
+      const updated = await storage.updatePayment(id, validated);
+      res.json(updated);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        res.status(400).json({ message: "Invalid request data", errors: error.errors });
+      } else {
+        res.status(500).json({ message: "Failed to update payment" });
+      }
+    }
+  });
+
+  // Delete payment
+  app.delete("/api/payments/:id", async (req, res) => {
+    try {
+      const { id } = req.params;
+      await storage.deletePayment(id);
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ message: "Failed to delete payment" });
+    }
+  });
+
+  // Get payments by order
+  app.get("/api/payments/order/:orderId", async (req, res) => {
+    try {
+      const { orderId } = req.params;
+      const payments = await storage.getPaymentsByOrder(orderId);
+      res.json(payments);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to get payments for order" });
+    }
+  });
+
+  // ===== FULFILLMENTS API =====
+  
+  // Get all fulfillments
+  app.get("/api/fulfillments", async (req, res) => {
+    try {
+      const limit = parseInt(req.query.limit as string) || 100;
+      const offset = parseInt(req.query.offset as string) || 0;
+      const fulfillments = await storage.getFulfillments(limit, offset);
+      res.json(fulfillments);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to get fulfillments" });
+    }
+  });
+
+  // Get fulfillment by ID
+  app.get("/api/fulfillments/:id", async (req, res) => {
+    try {
+      const { id } = req.params;
+      const fulfillment = await storage.getFulfillment(id);
+      if (!fulfillment) {
+        return res.status(404).json({ message: "Fulfillment not found" });
+      }
+      res.json(fulfillment);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to get fulfillment" });
+    }
+  });
+
+  // Create fulfillment
+  app.post("/api/fulfillments", async (req, res) => {
+    try {
+      const validated = insertFulfillmentSchema.parse(req.body);
+      const created = await storage.createFulfillment(validated);
+      res.status(201).json(created);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        res.status(400).json({ message: "Invalid request data", errors: error.errors });
+      } else if ((error as any).code === '23505') {
+        // Unique constraint violation
+        res.status(409).json({ message: "Fulfillment with this Shopify fulfillment ID already exists" });
+      } else {
+        res.status(500).json({ message: "Failed to create fulfillment" });
+      }
+    }
+  });
+
+  // Update fulfillment
+  app.put("/api/fulfillments/:id", async (req, res) => {
+    try {
+      const { id } = req.params;
+      const validated = insertFulfillmentSchema.partial().parse(req.body);
+      
+      // Check if fulfillment exists first
+      const existing = await storage.getFulfillment(id);
+      if (!existing) {
+        return res.status(404).json({ message: "Fulfillment not found" });
+      }
+      
+      const updated = await storage.updateFulfillment(id, validated);
+      res.json(updated);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        res.status(400).json({ message: "Invalid request data", errors: error.errors });
+      } else {
+        res.status(500).json({ message: "Failed to update fulfillment" });
+      }
+    }
+  });
+
+  // Delete fulfillment
+  app.delete("/api/fulfillments/:id", async (req, res) => {
+    try {
+      const { id } = req.params;
+      await storage.deleteFulfillment(id);
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ message: "Failed to delete fulfillment" });
+    }
+  });
+
+  // Get fulfillments by order
+  app.get("/api/fulfillments/order/:orderId", async (req, res) => {
+    try {
+      const { orderId } = req.params;
+      const fulfillments = await storage.getFulfillmentsByOrder(orderId);
+      res.json(fulfillments);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to get fulfillments for order" });
+    }
+  });
+
+  // ===== REFUNDS API =====
+  
+  // Get all refunds
+  app.get("/api/refunds", async (req, res) => {
+    try {
+      const limit = parseInt(req.query.limit as string) || 100;
+      const offset = parseInt(req.query.offset as string) || 0;
+      const refunds = await storage.getRefunds(limit, offset);
+      res.json(refunds);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to get refunds" });
+    }
+  });
+
+  // Get refund by ID
+  app.get("/api/refunds/:id", async (req, res) => {
+    try {
+      const { id } = req.params;
+      const refund = await storage.getRefund(id);
+      if (!refund) {
+        return res.status(404).json({ message: "Refund not found" });
+      }
+      res.json(refund);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to get refund" });
+    }
+  });
+
+  // Create refund
+  app.post("/api/refunds", async (req, res) => {
+    try {
+      const validated = insertRefundSchema.parse(req.body);
+      const created = await storage.createRefund(validated);
+      res.status(201).json(created);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        res.status(400).json({ message: "Invalid request data", errors: error.errors });
+      } else if ((error as any).code === '23505') {
+        // Unique constraint violation
+        res.status(409).json({ message: "Refund with this Shopify refund ID already exists" });
+      } else {
+        res.status(500).json({ message: "Failed to create refund" });
+      }
+    }
+  });
+
+  // Update refund
+  app.put("/api/refunds/:id", async (req, res) => {
+    try {
+      const { id } = req.params;
+      const validated = insertRefundSchema.partial().parse(req.body);
+      
+      // Check if refund exists first
+      const existing = await storage.getRefund(id);
+      if (!existing) {
+        return res.status(404).json({ message: "Refund not found" });
+      }
+      
+      const updated = await storage.updateRefund(id, validated);
+      res.json(updated);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        res.status(400).json({ message: "Invalid request data", errors: error.errors });
+      } else {
+        res.status(500).json({ message: "Failed to update refund" });
+      }
+    }
+  });
+
+  // Delete refund
+  app.delete("/api/refunds/:id", async (req, res) => {
+    try {
+      const { id } = req.params;
+      await storage.deleteRefund(id);
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ message: "Failed to delete refund" });
+    }
+  });
+
+  // Get refunds by order
+  app.get("/api/refunds/order/:orderId", async (req, res) => {
+    try {
+      const { orderId } = req.params;
+      const refunds = await storage.getRefundsByOrder(orderId);
+      res.json(refunds);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to get refunds for order" });
     }
   });
 
