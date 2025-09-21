@@ -1,8 +1,9 @@
 import { 
-  users, syncConfigurations, syncOperations, syncLogs, connectionStatus, systemStats,
+  users, syncConfigurations, syncOperations, syncLogs, connectionStatus, entityMappings, systemStats,
   type User, type InsertUser, type SyncConfiguration, type InsertSyncConfiguration,
   type SyncOperation, type InsertSyncOperation, type SyncLog, type InsertSyncLog,
-  type ConnectionStatus, type InsertConnectionStatus, type SystemStats, type InsertSystemStats
+  type ConnectionStatus, type InsertConnectionStatus, type EntityMapping, type InsertEntityMapping,
+  type SystemStats, type InsertSystemStats
 } from "@shared/schema";
 import { db } from "./db";
 import { eq, desc, and, gte, lte } from "drizzle-orm";
@@ -32,6 +33,15 @@ export interface IStorage {
   // Connection status methods
   getConnectionStatus(): Promise<ConnectionStatus[]>;
   updateConnectionStatus(service: string, status: Partial<ConnectionStatus>): Promise<ConnectionStatus>;
+
+  // Entity mapping methods
+  getEntityMapping(entityType: string, odooId?: string, shopifyId?: string): Promise<EntityMapping | undefined>;
+  createEntityMapping(mapping: InsertEntityMapping): Promise<EntityMapping>;
+  updateEntityMapping(id: string, updates: Partial<EntityMapping>): Promise<EntityMapping>;
+  getEntityMappings(entityType?: string): Promise<EntityMapping[]>;
+  getEntityMappingByOdooId(entityType: string, odooId: string): Promise<EntityMapping | undefined>;
+  getEntityMappingByShopifyId(entityType: string, shopifyId: string): Promise<EntityMapping | undefined>;
+  orphanEntityMapping(id: string): Promise<EntityMapping>;
 
   // System stats methods
   getSystemStats(): Promise<SystemStats | undefined>;
@@ -171,6 +181,73 @@ export class DatabaseStorage implements IStorage {
         .returning();
       return created;
     }
+  }
+
+  // Entity mapping methods
+  async getEntityMapping(entityType: string, odooId?: string, shopifyId?: string): Promise<EntityMapping | undefined> {
+    let conditions = [eq(entityMappings.entityType, entityType as any)];
+    
+    if (odooId) {
+      conditions.push(eq(entityMappings.odooId, odooId));
+    }
+    
+    if (shopifyId) {
+      conditions.push(eq(entityMappings.shopifyId, shopifyId));
+    }
+    
+    const [mapping] = await db.select().from(entityMappings).where(and(...conditions));
+    return mapping || undefined;
+  }
+
+  async createEntityMapping(mapping: InsertEntityMapping): Promise<EntityMapping> {
+    const [created] = await db.insert(entityMappings).values(mapping).returning();
+    return created;
+  }
+
+  async updateEntityMapping(id: string, updates: Partial<EntityMapping>): Promise<EntityMapping> {
+    const [updated] = await db.update(entityMappings)
+      .set({ ...updates, updatedAt: new Date() })
+      .where(eq(entityMappings.id, id))
+      .returning();
+    return updated;
+  }
+
+  async getEntityMappings(entityType?: string): Promise<EntityMapping[]> {
+    if (entityType) {
+      return await db.select().from(entityMappings)
+        .where(eq(entityMappings.entityType, entityType as any))
+        .orderBy(desc(entityMappings.createdAt));
+    }
+    return await db.select().from(entityMappings).orderBy(desc(entityMappings.createdAt));
+  }
+
+  async getEntityMappingByOdooId(entityType: string, odooId: string): Promise<EntityMapping | undefined> {
+    const [mapping] = await db.select().from(entityMappings)
+      .where(and(
+        eq(entityMappings.entityType, entityType as any),
+        eq(entityMappings.odooId, odooId)
+      ));
+    return mapping || undefined;
+  }
+
+  async getEntityMappingByShopifyId(entityType: string, shopifyId: string): Promise<EntityMapping | undefined> {
+    const [mapping] = await db.select().from(entityMappings)
+      .where(and(
+        eq(entityMappings.entityType, entityType as any),
+        eq(entityMappings.shopifyId, shopifyId)
+      ));
+    return mapping || undefined;
+  }
+
+  async orphanEntityMapping(id: string): Promise<EntityMapping> {
+    const [updated] = await db.update(entityMappings)
+      .set({ 
+        mappingStatus: 'orphaned',
+        updatedAt: new Date()
+      })
+      .where(eq(entityMappings.id, id))
+      .returning();
+    return updated;
   }
 
   // System stats methods

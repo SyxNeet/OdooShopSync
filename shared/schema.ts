@@ -1,5 +1,5 @@
 import { sql, relations } from "drizzle-orm";
-import { pgTable, text, varchar, integer, timestamp, boolean, json, pgEnum } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, integer, timestamp, boolean, json, pgEnum, unique } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -74,6 +74,23 @@ export const connectionStatus = pgTable("connection_status", {
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
+// Entity mapping table for ID mapping between Odoo and Shopify
+export const entityMappings = pgTable("entity_mappings", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  entityType: entityTypeEnum("entity_type").notNull(),
+  odooId: text("odoo_id").notNull(),
+  shopifyId: text("shopify_id").notNull(),
+  mappingStatus: text("mapping_status").notNull().default('active'), // 'active', 'orphaned', 'conflicted'
+  lastSyncedAt: timestamp("last_synced_at"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, (table) => {
+  return {
+    uniqueOdooMapping: unique().on(table.entityType, table.odooId),
+    uniqueShopifyMapping: unique().on(table.entityType, table.shopifyId),
+  };
+});
+
 // System statistics table
 export const systemStats = pgTable("system_stats", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
@@ -124,6 +141,12 @@ export const insertConnectionStatusSchema = createInsertSchema(connectionStatus)
   updatedAt: true,
 });
 
+export const insertEntityMappingSchema = createInsertSchema(entityMappings).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
 export const insertSystemStatsSchema = createInsertSchema(systemStats).omit({
   id: true,
   date: true,
@@ -144,6 +167,9 @@ export type InsertSyncLog = z.infer<typeof insertSyncLogSchema>;
 
 export type ConnectionStatus = typeof connectionStatus.$inferSelect;
 export type InsertConnectionStatus = z.infer<typeof insertConnectionStatusSchema>;
+
+export type EntityMapping = typeof entityMappings.$inferSelect;
+export type InsertEntityMapping = z.infer<typeof insertEntityMappingSchema>;
 
 export type SystemStats = typeof systemStats.$inferSelect;
 export type InsertSystemStats = z.infer<typeof insertSystemStatsSchema>;

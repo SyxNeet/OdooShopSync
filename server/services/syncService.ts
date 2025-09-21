@@ -156,24 +156,57 @@ class SyncService {
 
       for (const order of shopifyOrders) {
         try {
-          // Process order with retry and circuit breaker
+          // Process order with retry and circuit breaker, enhanced with ID mapping
           await RetryManager.withRetry(async () => {
             return await this.odooCircuitBreaker.execute(async () => {
-              // Check if order already exists in Odoo
-              const existingOrder = await odooService.findOrderByShopifyId(order.id);
+              // Check for existing mapping first
+              const existingMapping = await storage.getEntityMappingByShopifyId('orders', order.id);
+              let odooOrder;
               
-              if (!existingOrder) {
-                // Create new order in Odoo
-                const odooOrder = await odooService.createOrder(order);
+              if (existingMapping) {
+                // Update existing order using mapped Odoo ID
+                odooOrder = await odooService.updateOrder(existingMapping.odooId, order);
                 
-                await this.createLog(operation.id, 'orders', order.id, 'create', 'success', null, order, odooOrder);
+                // Update mapping timestamp
+                await storage.updateEntityMapping(existingMapping.id, { 
+                  lastSyncedAt: new Date() 
+                });
+                
+                await this.createLog(operation.id, 'orders', order.id, 'update', 'success', null, order, odooOrder);
                 successCount++;
               } else {
-                // Update existing order
-                const updatedOrder = await odooService.updateOrder(existingOrder.id, order);
+                // Check for existing order by Shopify ID as fallback
+                const existingOrder = await odooService.findOrderByShopifyId(order.id);
                 
-                await this.createLog(operation.id, 'orders', order.id, 'update', 'success', null, order, updatedOrder);
-                successCount++;
+                if (!existingOrder) {
+                  // Create new order in Odoo
+                  odooOrder = await odooService.createOrder(order);
+                  
+                  // Create new mapping
+                  await storage.createEntityMapping({
+                    entityType: 'orders',
+                    odooId: odooOrder.id,
+                    shopifyId: order.id,
+                    lastSyncedAt: new Date()
+                  });
+                  
+                  await this.createLog(operation.id, 'orders', order.id, 'create', 'success', null, order, odooOrder);
+                  successCount++;
+                } else {
+                  // Update existing order and create mapping
+                  odooOrder = await odooService.updateOrder(existingOrder.id, order);
+                  
+                  // Create mapping for existing order
+                  await storage.createEntityMapping({
+                    entityType: 'orders',
+                    odooId: existingOrder.id,
+                    shopifyId: order.id,
+                    lastSyncedAt: new Date()
+                  });
+                  
+                  await this.createLog(operation.id, 'orders', order.id, 'update', 'success', null, order, odooOrder);
+                  successCount++;
+                }
               }
 
               await this.broadcastUpdate({ 
@@ -265,11 +298,40 @@ class SyncService {
 
         for (const product of odooProducts) {
           try {
-            const shopifyProduct = await RetryManager.withRetry(async () => {
-              return await this.shopifyCircuitBreaker.execute(async () => {
-                return await shopifyService.createOrUpdateProduct(product);
-              }, `shopify-create-update-product-${product.id}`);
-            }, 3, 1000, `shopify-create-update-product-${product.id}`);
+            // Check for existing mapping first
+            const existingMapping = await storage.getEntityMappingByOdooId('products', product.id);
+            let shopifyProduct;
+            
+            if (existingMapping) {
+              // Update existing product using mapped Shopify ID
+              shopifyProduct = await RetryManager.withRetry(async () => {
+                return await this.shopifyCircuitBreaker.execute(async () => {
+                  return await shopifyService.updateProduct(existingMapping.shopifyId, product);
+                }, `shopify-update-product-${product.id}`);
+              }, 3, 1000, `shopify-update-product-${product.id}`);
+              
+              // Update mapping timestamp
+              await storage.updateEntityMapping(existingMapping.id, { 
+                lastSyncedAt: new Date() 
+              });
+            } else {
+              // Create or update product in Shopify
+              shopifyProduct = await RetryManager.withRetry(async () => {
+                return await this.shopifyCircuitBreaker.execute(async () => {
+                  return await shopifyService.createOrUpdateProduct(product);
+                }, `shopify-create-update-product-${product.id}`);
+              }, 3, 1000, `shopify-create-update-product-${product.id}`);
+              
+              // Create new mapping if shopifyProduct has an ID
+              if (shopifyProduct?.id) {
+                await storage.createEntityMapping({
+                  entityType: 'products',
+                  odooId: product.id,
+                  shopifyId: shopifyProduct.id,
+                  lastSyncedAt: new Date()
+                });
+              }
+            }
             
             await this.createLog(operation.id, 'products', product.id, 'update', 'success', null, product, shopifyProduct);
             successCount++;
@@ -300,7 +362,32 @@ class SyncService {
 
         for (const product of shopifyProducts) {
           try {
-            const odooProduct = await odooService.createOrUpdateProduct(product);
+            // Check for existing mapping first
+            const existingMapping = await storage.getEntityMappingByShopifyId('products', product.id);
+            let odooProduct;
+            
+            if (existingMapping) {
+              // Update existing product using mapped Odoo ID
+              odooProduct = await odooService.updateProduct(existingMapping.odooId, product);
+              
+              // Update mapping timestamp
+              await storage.updateEntityMapping(existingMapping.id, { 
+                lastSyncedAt: new Date() 
+              });
+            } else {
+              // Create or update product in Odoo
+              odooProduct = await odooService.createOrUpdateProduct(product);
+              
+              // Create new mapping if odooProduct has an ID
+              if (odooProduct?.id) {
+                await storage.createEntityMapping({
+                  entityType: 'products',
+                  odooId: odooProduct.id,
+                  shopifyId: product.id,
+                  lastSyncedAt: new Date()
+                });
+              }
+            }
             
             await this.createLog(operation.id, 'products', product.id, 'update', 'success', null, product, odooProduct);
             successCount++;
@@ -409,15 +496,51 @@ class SyncService {
 
         for (const customer of shopifyCustomers) {
           try {
-            // Check for duplicate by email
-            const existingCustomer = await odooService.findCustomerByEmail(customer.email);
+            // Check for existing mapping first
+            const existingMapping = await storage.getEntityMappingByShopifyId('customers', customer.id);
+            let odooCustomer;
             
-            if (!existingCustomer) {
-              const odooCustomer = await odooService.createCustomer(customer);
-              await this.createLog(operation.id, 'customers', customer.id, 'create', 'success', null, customer, odooCustomer);
+            if (existingMapping) {
+              // Update existing customer using mapped Odoo ID
+              odooCustomer = await odooService.updateCustomer(existingMapping.odooId, customer);
+              
+              // Update mapping timestamp
+              await storage.updateEntityMapping(existingMapping.id, { 
+                lastSyncedAt: new Date() 
+              });
+              
+              await this.createLog(operation.id, 'customers', customer.id, 'update', 'success', null, customer, odooCustomer);
             } else {
-              const updatedCustomer = await odooService.updateCustomer(existingCustomer.id, customer);
-              await this.createLog(operation.id, 'customers', customer.id, 'update', 'success', null, customer, updatedCustomer);
+              // Check for duplicate by email as fallback
+              const existingCustomer = await odooService.findCustomerByEmail(customer.email);
+              
+              if (!existingCustomer) {
+                // Create new customer
+                odooCustomer = await odooService.createCustomer(customer);
+                
+                // Create new mapping
+                await storage.createEntityMapping({
+                  entityType: 'customers',
+                  odooId: odooCustomer.id,
+                  shopifyId: customer.id,
+                  lastSyncedAt: new Date()
+                });
+                
+                await this.createLog(operation.id, 'customers', customer.id, 'create', 'success', null, customer, odooCustomer);
+              } else {
+                // Update existing customer and create mapping
+                odooCustomer = await odooService.updateCustomer(existingCustomer.id, customer);
+                
+                // Create mapping for existing customer
+                await storage.createEntityMapping({
+                  entityType: 'customers',
+                  odooId: existingCustomer.id,
+                  shopifyId: customer.id,
+                  lastSyncedAt: new Date()
+                });
+                
+                await this.createLog(operation.id, 'customers', customer.id, 'update', 'success', null, customer, odooCustomer);
+              }
             }
             
             successCount++;
