@@ -47,6 +47,7 @@ export interface IStorage {
   getEntityMapping(entityType: string, odooId?: string, shopifyId?: string): Promise<EntityMapping | undefined>;
   createEntityMapping(mapping: InsertEntityMapping): Promise<EntityMapping>;
   updateEntityMapping(id: string, updates: Partial<EntityMapping>): Promise<EntityMapping>;
+  deleteEntityMapping(id: string): Promise<void>;
   getEntityMappings(entityType?: string): Promise<EntityMapping[]>;
   getEntityMappingByOdooId(entityType: string, odooId: string): Promise<EntityMapping | undefined>;
   getEntityMappingByShopifyId(entityType: string, shopifyId: string): Promise<EntityMapping | undefined>;
@@ -322,6 +323,10 @@ export class DatabaseStorage implements IStorage {
       .where(eq(entityMappings.id, id))
       .returning();
     return updated;
+  }
+
+  async deleteEntityMapping(id: string): Promise<void> {
+    await db.delete(entityMappings).where(eq(entityMappings.id, id));
   }
 
   async getEntityMappings(entityType?: string): Promise<EntityMapping[]> {

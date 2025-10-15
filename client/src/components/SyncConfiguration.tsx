@@ -93,7 +93,13 @@ export default function SyncConfiguration() {
   const isDirectionEnabled = (entityType: string, direction: string) => {
     const config = getConfigForEntity(entityType);
     if (!config) return false;
-    return config.direction === direction || config.direction === 'bidirectional';
+    
+    // Fix: Only return true if the specific direction is enabled
+    if (config.direction === 'bidirectional') {
+      return true; // Both directions enabled
+    }
+    
+    return config.direction === direction;
   };
 
   const handleDirectionToggle = (entityType: string, direction: string, enabled: boolean) => {
@@ -121,6 +127,22 @@ export default function SyncConfiguration() {
         id: config.id,
         updates: { direction: newDirection }
       });
+    }
+  };
+
+  const getDirectionLabel = (entityType: string) => {
+    const config = getConfigForEntity(entityType);
+    if (!config) return "Not configured";
+    
+    switch (config.direction) {
+      case 'bidirectional':
+        return 'Bidirectional';
+      case 'odoo_to_shopify':
+        return 'Odoo → Shopify';
+      case 'shopify_to_odoo':
+        return 'Shopify → Odoo';
+      default:
+        return 'Not configured';
     }
   };
 
@@ -197,6 +219,11 @@ export default function SyncConfiguration() {
                   <div>
                     <h4 className="font-medium text-foreground">{entity.title}</h4>
                     <p className="text-sm text-muted-foreground">{entity.description}</p>
+                    <div className="mt-1">
+                      <Badge variant="outline" className="text-xs">
+                        Current: {getDirectionLabel(entity.type)}
+                      </Badge>
+                    </div>
                   </div>
                 </div>
                 <div className="flex items-center space-x-6">
