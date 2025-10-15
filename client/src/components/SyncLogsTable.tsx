@@ -23,6 +23,7 @@ export default function SyncLogsTable({ showAll = false }: SyncLogsTableProps) {
     refetchInterval: 30000, // Refresh every 30 seconds
   });
 
+  console.log('operations', operations);
   const getEntityIcon = (entityType: string) => {
     const icons: Record<string, any> = {
       orders: ShoppingCart,

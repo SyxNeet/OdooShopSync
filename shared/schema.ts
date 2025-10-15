@@ -245,6 +245,7 @@ export const productImages = pgTable("product_images", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   productId: varchar("product_id").notNull().references(() => products.id, { onDelete: 'cascade' }),
   shopifyImageId: text("shopify_image_id").unique(), // Shopify image ID
+  odooImageId: text("odoo_image_id").unique(), // Odoo product.image ID
   src: text("src").notNull(), // Image URL
   altText: text("alt_text"), // Alt text for accessibility
   position: integer("position").default(1), // Display order

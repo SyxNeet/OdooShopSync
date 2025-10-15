@@ -22,25 +22,31 @@ function verifyShopifyWebhook(req: any): boolean {
     const webhookSecret = process.env.SHOPIFY_WEBHOOK_SECRET;
     if (!webhookSecret) {
       console.warn('SHOPIFY_WEBHOOK_SECRET not configured - webhook verification disabled');
-      return true; // Allow through if no secret configured (for development)
+      return false; // Allow through if no secret configured (for development)
     }
 
     const signature = req.get('X-Shopify-Hmac-Sha256');
+    console.log('Webhook signature received:', signature);
+    
     if (!signature) {
+      console.log('No signature found in headers');
       return false;
     }
 
-    // Use raw body string for HMAC verification, not JSON.stringify
-    const body = req.rawBody || Buffer.from(JSON.stringify(req.body)).toString('utf8');
+    // Use raw body string for HMAC verification
+    const body = req.body ? req.body.toString('utf8') : '';
+    
     const hash = crypto
       .createHmac('sha256', webhookSecret)
       .update(body, 'utf8')
       .digest('base64');
-
-    return crypto.timingSafeEqual(
+    
+    const isValid = crypto.timingSafeEqual(
       Buffer.from(signature, 'base64'),
       Buffer.from(hash, 'base64')
     );
+    
+    return isValid;
   } catch (error) {
     console.error('Webhook verification error:', error instanceof Error ? error.message : 'Unknown error');
     return false;
@@ -159,6 +165,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+ 
+
   // Get sync logs
   app.get("/api/sync/logs", async (req, res) => {
     try {
@@ -168,6 +176,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json(logs);
     } catch (error) {
       res.status(500).json({ message: "Failed to get sync logs" });
+    }
+  });
+
+  // Get entity mappings
+  app.get("/api/entity-mappings", async (req, res) => {
+    try {
+      const entityType = req.query.entityType as string;
+      const mappings = await storage.getEntityMappings(entityType);
+      res.json(mappings);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to get entity mappings" });
     }
   });
 
@@ -705,7 +724,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Extract webhook metadata
       const webhookId = req.get('X-Shopify-Webhook-Id') || `fallback-${Date.now()}`;
       const topic = req.get('X-Shopify-Topic') || 'orders/updated';
-      const orderData = req.body;
+      
+      // Parse JSON from raw body
+      let orderData;
+      try {
+        orderData = JSON.parse(req.body.toString('utf8'));
+      } catch (error) {
+        console.error('Failed to parse webhook JSON:', error);
+        return res.status(400).json({ message: "Invalid JSON payload" });
+      }
+      
+      console.log('Parsed order data:', JSON.stringify(orderData, null, 2));
       
       if (!orderData || !orderData.id) {
         console.warn('Invalid order webhook data - missing order ID');
@@ -760,7 +789,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Extract webhook metadata
       const webhookId = req.get('X-Shopify-Webhook-Id') || `fallback-${Date.now()}`;
       const topic = req.get('X-Shopify-Topic') || 'customers/updated';
-      const customerData = req.body;
+      
+      // Parse JSON from raw body
+      let customerData;
+      try {
+        customerData = JSON.parse(req.body.toString('utf8'));
+      } catch (error) {
+        console.error('Failed to parse webhook JSON:', error);
+        return res.status(400).json({ message: "Invalid JSON payload" });
+      }
       
       if (!customerData || !customerData.id) {
         console.warn('Invalid customer webhook data - missing customer ID');
@@ -815,7 +852,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Extract webhook metadata
       const webhookId = req.get('X-Shopify-Webhook-Id') || `fallback-${Date.now()}`;
       const topic = req.get('X-Shopify-Topic') || 'products/updated';
-      const productData = req.body;
+      
+      // Parse JSON from raw body
+      let productData;
+      try {
+        productData = JSON.parse(req.body.toString('utf8'));
+      } catch (error) {
+        console.error('Failed to parse webhook JSON:', error);
+        return res.status(400).json({ message: "Invalid JSON payload" });
+      }
       
       if (!productData || !productData.id) {
         console.warn('Invalid product webhook data - missing product ID');
