@@ -18,7 +18,7 @@ interface ShopifyProduct {
   vendor: string;
   tags: string;
   status: string; // active, archived, draft
-  description: string;
+  body_html: string;
   variants: ShopifyVariant[];
   images: ShopifyProductImage[];
   options: ShopifyProductOption[]; // Product attributes like Color, Size
@@ -49,6 +49,7 @@ interface ShopifyVariant {
   position: number;
   created_at: string;
   updated_at: string;
+  // grams: string;
 }
 
 // SRS: Product images for comprehensive image synchronization

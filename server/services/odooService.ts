@@ -702,87 +702,43 @@ class OdooService {
   }
 
   async createOrUpdateProduct(shopifyProduct: any): Promise<OdooProduct> {
-  try {
-    const sku = shopifyProduct.variants?.[0]?.sku;
-    // Validate SKU before searching
-    if (!sku) {
-      console.warn('Product has no SKU, creating without deduplication check');
-    }
-    
-    // Find existing product by SKU (only if SKU exists)
-    const existingProducts = sku ? await this.request('/web/dataset/call_kw/product.product/search_read', 'POST', {
-      model: 'product.product',
-      method: 'search_read',
-      args: [[['default_code', '=', sku]]],
-      kwargs: {
-        fields: ['id', 'product_tmpl_id'], // Get both at once
-        limit: 1
-      }
-    }) : { result: [] };
-    const productName = shopifyProduct.title?.trim() || `Shopify Product ${shopifyProduct.id}`;
-    const productData = {
-      name: productName,
-      default_code: sku,
-      list_price: parseFloat(shopifyProduct.variants?.[0]?.price || '0'),
-      barcode: shopifyProduct.variants?.[0]?.barcode,
-    };
+    try {
+      // Determine if product has variants and extract data accordingly
+      const hasVariants = shopifyProduct.variants && shopifyProduct.variants.length > 0;
+      const variant = hasVariants ? shopifyProduct.variants[0] : null;
 
-    let productInfo;
-    
-    if (existingProducts.result?.length > 0) {
-      // Update existing
-      const existingProduct = existingProducts.result[0];
-      await this.request('/web/dataset/call_kw/product.product/write', 'POST', {
-        model: 'product.product',
-        method: 'write',
-        args: [[existingProduct.id], productData],
-        kwargs: {}
-      });
-      productInfo = existingProduct; // No need to fetch again
-    } else {
-      // Create new
-      const createResponse = await this.request('/web/dataset/call_kw/product.product/create', 'POST', {
-        model: 'product.product',
-        method: 'create',
-        args: [productData],
-        kwargs: {}
-      });
-      
-      // Fetch full data including template ID
-      const newProduct = await this.request('/web/dataset/call_kw/product.product/search_read', 'POST', {
-        model: 'product.product',
-        method: 'search_read',
-        args: [[['id', '=', createResponse.result]]],
-        kwargs: {
-          fields: ['id', 'product_tmpl_id'],
-          limit: 1
-        }
-      });
-      productInfo = newProduct.result[0];
+      // Find existing product - use SKU if available, otherwise use Shopify ID
+      const existingProduct = await this.findExistingProduct(shopifyProduct, variant);
+
+      // Prepare product data based on whether it has variants
+      const productData = this.prepareProductData(shopifyProduct, variant);
+
+      if (existingProduct) {
+        // Update existing product
+        const response = await this.request('/web/dataset/call_kw/product.product/write', 'POST', {
+          model: 'product.product',
+          method: 'write',
+          args: [[existingProduct.id], productData],
+          kwargs: {}
+        });
+        return await this.normalizeProductResponse(response.result, productData);
+      } else {
+        // Create new product
+        const response = await this.request('/web/dataset/call_kw/product.product/create', 'POST', {
+          model: 'product.product',
+          method: 'create',
+          args: [productData],
+          kwargs: {}
+        });
+
+        // Fetch complete product data after creation
+        return await this.getProductById(response.result);
+      }
+    } catch (error) {
+      console.error('Failed to create/update Odoo product:', error);
+      throw error;
     }
-    
-    // Normalize template ID
-    const templateId = Array.isArray(productInfo.product_tmpl_id) 
-      ? productInfo.product_tmpl_id[0] 
-      : productInfo.product_tmpl_id;
-    
-    return {
-      id: productInfo.id.toString(),
-      product_tmpl_id: templateId,
-      name: productData.name,
-      default_code: productData.default_code,
-      list_price: productData.list_price,
-      standard_price: productData.list_price,
-      barcode: productData.barcode,
-      qty_available: 0,
-      active: true,
-    } as OdooProduct;
-    
-  } catch (error) {
-    console.error('Failed to create/update Odoo product:', error);
-    throw error;
   }
-}
 
   async getStockLevels(): Promise<Array<{ sku: string; quantity: number }>> {
     try {
@@ -1001,6 +957,16 @@ class OdooService {
 
   async createProductVariant(variantData: Partial<OdooProduct>): Promise<OdooProduct> {
     try {
+      const templateExists = await this.request('/web/dataset/call_kw/product.template/search_count', 'POST', {
+        model: 'product.template',
+        method: 'search_count',
+        args: [[['id', '=', variantData.product_tmpl_id]]],
+        kwargs: {}
+      });
+      
+      if (!templateExists.result) {
+        throw new Error(`Product template ${variantData.product_tmpl_id} does not exist`);
+      }
       const response = await this.request('/web/dataset/call_kw/product.product/create', 'POST', {
         model: 'product.product',
         method: 'create',
@@ -1211,7 +1177,7 @@ class OdooService {
         args: [[['product_id', '=', productId]]],
         kwargs: {
           fields: ['id', 'name', 'url', 'alt_text', 'sequence', 'x_shopify_image_id', 'x_shopify_position', 'x_shopify_width', 'x_shopify_height'],
-          limit: 1000
+          limit: 100
         }
       });
       return response.result || [];
@@ -1258,29 +1224,11 @@ class OdooService {
 
   // SRS: Upload image directly to product.template.image_1920
   async uploadImageToProductTemplate(
-    imageUrl: string, 
-    productTemplateId: number,
-    imageName?: string
+    imageBase64: string,
+    productTemplateId: number
   ): Promise<{ success: boolean; message: string; templateId?: number }> {
     try {
-      console.log(`🖼️ Uploading image directly to product template: ${imageUrl}`);
-      
-      // Download image from URL
-      const imageResponse = await fetch(imageUrl);
-      if (!imageResponse.ok) {
-        throw new Error(`Failed to download image from URL: ${imageResponse.status} ${imageResponse.statusText}`);
-      }
-
-      const imageBuffer = await imageResponse.arrayBuffer();
-      const imageBase64 = Buffer.from(imageBuffer).toString('base64');
-      
-      // Get image metadata
-      const contentType = imageResponse.headers.get('content-type') || 'image/jpeg';
-      const fileName = imageName || `shopify_image_${Date.now()}.${this.getImageExtension(contentType)}`;
-
-      console.log(`📸 Image downloaded: ${fileName}, size: ${imageBuffer.byteLength} bytes, type: ${contentType}`);
-
-      // Update product template with image
+      // Update product template with image base64 data
       const updateData = {
         image_1920: imageBase64
       };
@@ -1291,8 +1239,6 @@ class OdooService {
         args: [[productTemplateId], updateData],
         kwargs: {}
       });
-
-      // console.log(`✅ Image uploaded directly to product template: ${productTemplateId}`);
       
       return {
         success: true,
@@ -1308,21 +1254,6 @@ class OdooService {
     }
   }
 
-  // SRS: Helper method to get image extension from content type
-  private getImageExtension(contentType: string): string {
-    const extensions: Record<string, string> = {
-      'image/jpeg': 'jpg',
-      'image/jpg': 'jpg',
-      'image/png': 'png',
-      'image/gif': 'gif',
-      'image/webp': 'webp',
-      'image/svg+xml': 'svg',
-      'image/bmp': 'bmp',
-      'image/tiff': 'tiff',
-    };
-    
-    return extensions[contentType.toLowerCase()] || 'jpg';
-  }
 
   // SRS: Customer address methods for comprehensive address synchronization
   async getCustomerAddresses(customerId: string): Promise<OdooCustomerAddress[]> {
@@ -1606,6 +1537,132 @@ class OdooService {
       console.error('Failed to get Odoo product template attribute line:', error);
       throw error;
     }
+  }
+
+  async updateProductTemplateAttributeLine(lineId: number, lineData: any): Promise<any> {
+    try {
+      const response = await this.request('/web/dataset/call_kw/product.template.attribute.line/write', 'POST', {
+        model: 'product.template.attribute.line',
+        method: 'write',
+        args: [[lineId], lineData],
+        kwargs: {}
+      });
+      return response.result;
+    } catch (error) {
+      console.error('Failed to update Odoo product template attribute line:', error);
+      throw error;
+    }
+  }
+
+  // Helper methods for createOrUpdateProduct
+  private async findExistingProduct(shopifyProduct: any, variant: any): Promise<any> {
+    // Try to find by Shopify ID first
+    try {
+      const template = await this.getProductTemplateByShopifyId(shopifyProduct.id);
+      if (template) {
+        const variants = await this.request('/web/dataset/call_kw/product.product/search_read', 'POST', {
+          model: 'product.product',
+          method: 'search_read',
+          args: [[['product_tmpl_id', '=', template.id]]],
+          kwargs: { fields: ['id'], limit: 1 }
+        });
+        if (variants.result?.length > 0) {
+          return variants.result[0];
+        }
+      }
+    } catch (error) {
+      console.warn(`Shopify ID lookup failed for ${shopifyProduct.id}:`, error);
+    }
+
+    // Fallback to SKU search if variant exists
+    if (variant?.sku) {
+      try {
+        const response = await this.request('/web/dataset/call_kw/product.product/search_read', 'POST', {
+          model: 'product.product',
+          method: 'search_read',
+          args: [[['default_code', '=', variant.sku]]],
+          kwargs: { fields: ['id'], limit: 1 }
+        });
+        if (response.result?.length > 0) {
+          return response.result[0];
+        }
+      } catch (error) {
+        console.warn(`SKU lookup failed for ${variant.sku}:`, error);
+      }
+    }
+
+    return null;
+  }
+
+  private prepareProductData(shopifyProduct: any, variant: any): any {
+    const productName = shopifyProduct.title || `Shopify Product ${shopifyProduct.id}`;
+
+    console.log('VARIANT DATA', variant);
+    return {
+      name: productName,
+      default_code: variant?.sku || `SHOPIFY_${shopifyProduct.id}`,
+      list_price: variant ? parseFloat(variant.price || '0') : 0,
+      ...(variant?.barcode && { barcode: variant.barcode }),
+      x_shopify_product_id: shopifyProduct.id,
+    };
+  }
+
+  private async normalizeProductResponse(responseResult: any, productData: any): Promise<OdooProduct> {
+    if (!responseResult) {
+      throw new Error('Invalid response from Odoo update operation');
+    }
+
+    // Fetch complete product data
+    try {
+      return await this.getProductById(responseResult);
+    } catch (error) {
+      console.warn('Failed to fetch updated product data:', error);
+      // Return basic info if fetch fails
+      return {
+        id: responseResult.toString(),
+        product_tmpl_id: 0,
+        name: productData.name,
+        default_code: productData.default_code,
+        list_price: productData.list_price,
+        standard_price: productData.list_price,
+        barcode: productData.barcode,
+        qty_available: 0,
+        active: true,
+      } as OdooProduct;
+    }
+  }
+
+  private async getProductById(productId: number): Promise<OdooProduct> {
+    const response = await this.request('/web/dataset/call_kw/product.product/search_read', 'POST', {
+      model: 'product.product',
+      method: 'search_read',
+      args: [[['id', '=', productId]]],
+      kwargs: {
+        fields: ['id', 'product_tmpl_id', 'name', 'default_code', 'list_price', 'barcode'],
+        limit: 1
+      }
+    });
+
+    if (!response.result?.[0]) {
+      throw new Error(`Product ${productId} not found after creation/update`);
+    }
+
+    const product = response.result[0];
+    const templateId = Array.isArray(product.product_tmpl_id)
+      ? product.product_tmpl_id[0]
+      : product.product_tmpl_id;
+
+    return {
+      id: product.id.toString(),
+      product_tmpl_id: templateId,
+      name: product.name,
+      default_code: product.default_code,
+      list_price: product.list_price || 0,
+      standard_price: product.list_price || 0,
+      barcode: product.barcode,
+      qty_available: 0,
+      active: true,
+    };
   }
 }
 

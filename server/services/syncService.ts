@@ -42,7 +42,6 @@ class SyncService {
 
   /**
    * Helper method: Create product in Odoo and store mapping
-   * Reduces code duplication for product sync operations
    */
   private async createProductWithMapping(product: any) {
     // Create or update product in Odoo
@@ -488,15 +487,12 @@ class SyncService {
       // Sync from Odoo to Shopify
       if (derection === 'odoo_to_shopify' || derection === 'bidirectional') {
         const odooProducts = await odooService.getProducts();
-        console.log('ODOO PRODUCTS', odooProducts);
         totalRecords += odooProducts.length;
 
         for (const product of odooProducts) {
           try {
             // Check for existing mapping first
             const existingMapping = await storage.getEntityMappingByOdooId('products', product.id);
-            console.log('EXISTING MAPPING', existingMapping);
-            console.log('PRODUCT', product);
             let shopifyProduct;
 
             if (existingMapping) {
@@ -565,8 +561,8 @@ class SyncService {
             const odooProductData = {
               id: product.id,
               name: product.title,
-              description: product.description,
-              type: product.product_type,
+              description: product.body_html,
+              type: 'consu',
               sale_ok: product.status === 'active',
               purchase_ok: product.status === 'active',
               active: product.status === 'active',
@@ -575,47 +571,60 @@ class SyncService {
               x_shopify_vendor: product.vendor,
               x_shopify_product_type: product.product_type,
               x_shopify_tags: product.tags,
-              created_at: product.created_at,
-              updated_at: product.updated_at,
+              // created_at: product.created_at,
+              // updated_at: product.updated_at,
             }
-            
             // Handle product sync based on existing mapping
             if (existingMapping) {
-              try {
-                // Verify if the mapped Odoo record still exists
-                const exitstingRecord = await odooService.getProductTemplateByShopifyId(existingMapping.shopifyId)
-                if (exitstingRecord) { 
+              // Check record exists in odoo and verify the mapping is still valid
+              const isRecordExisting = await odooService.getProductTemplateByShopifyId(existingMapping.shopifyId)
+              if (!isRecordExisting) {
+                // Record doesn't exist, delete invalid mapping and create new
+                await storage.deleteEntityMapping(existingMapping.id)
+                odooProduct = await this.createProductWithMapping(product);
+              } else {
+                // Check if the existing record ID matches the mapped Odoo ID
+                if (isRecordExisting.id.toString() === existingMapping.odooId) {
+                  // Mapping is valid, update existing product
                   odooProduct = await odooService.updateProductTemplate(existingMapping.odooId, odooProductData);
+                  odooProduct = isRecordExisting
+                  // Update mapping timestamp
                   await storage.updateEntityMapping(existingMapping.id, {
                     lastSyncedAt: new Date()
-                  })
+                  });
                 } else {
-                  // Mapping is stale (Odoo record deleted), recreate product
-                  await storage.deleteEntityMapping(existingMapping.id);
-                  odooProduct = await this.createProductWithMapping(product);
-                }
-              } catch (error) {
-                const errorMessage = error instanceof Error ? error.message : String(error)
-                if (errorMessage.includes('404')) { 
-                  await storage.deleteEntityMapping(existingMapping.id);
-                  odooProduct = await this.createProductWithMapping(product);
-                } else {
-                  throw error;
+                  // Update mapping with correct Odoo ID
+                  await storage.updateEntityMapping(existingMapping.id, {
+                    odooId: isRecordExisting.id.toString(),
+                    lastSyncedAt: new Date()
+                  });
+                  // Update using the correct Odoo ID
+                  odooProduct = await odooService.updateProductTemplate(isRecordExisting.id.toString(), odooProductData);
+                  odooProduct = isRecordExisting
                 }
               }
             } else {
-              // No existing mapping, create new product and mapping
-              odooProduct = await this.createProductWithMapping(product);
+              // Create or update product in Odoo
+              odooProduct = await odooService.createOrUpdateProduct(product);
+              // Create new mapping if odooProduct has an ID
+              if (odooProduct?.id) {
+                await storage.createEntityMapping({
+                  entityType: 'products',
+                  odooId: odooProduct.id,
+                  shopifyId: product.id,
+                  lastSyncedAt: new Date()
+                });
+              }
             }
-            // 🚀 Create local product record first
+            //  Create local product
             let localProduct = await storage.getProductByShopifyId(product.id);
             const isValid = odooProduct && typeof odooProduct === 'object' && odooProduct.id;
-            if (!localProduct && isValid) {
+            if (!localProduct) {
               localProduct = await storage.createProduct({
                 shopifyId: product.id,
-                odooId: odooProduct.id,
+                odooId: odooProduct!.id,
                 title: product.title,
-                description: product.description,
+                description: product.body_html,
                 productType: product.product_type,
                 vendor: product.vendor,
                 tags: product.tags,
@@ -623,194 +632,136 @@ class SyncService {
                 status: product.status,
               });
             }
-
-            // 🏷️ Create product attributes in Odoo if product has variants with options
-            if (isValid && product.variants && product.variants.length > 0) {
-              await this.createProductAttributesInOdoo(product, odooProduct);
-            }
+            if(localProduct?.odooId !== odooProduct?.id){
+              await storage.deleteProduct(localProduct!.id)
+              localProduct = await storage.createProduct({
+                shopifyId: product.id,
+                odooId: odooProduct!.id,
+                title: product.title,
+                description: product.body_html,
+                productType: product.product_type,
+                vendor: product.vendor,
+                tags: product.tags,
+                handle: product.handle,
+                status: product.status,
+              });
+            } 
+            //  Create product attributes in Odoo if product has variants with options
+            // if (isValid && product.variants && product.variants.length > 0) {
+            //   await this.createProductAttributesInOdoo(product, odooProduct);
+            // }
             
-            // 🚀 Enhanced sync: Store variants and images in local database
+            //  Enhanced sync: Store variants and images in local database
             if (isValid) {
               // 1. Store product variants in local database
-              if (product.variants && product.variants.length > 0) {
-                for (const variant of product.variants) {
-                  try {
-                    // Check if variant already exists in local database
-                    const existingVariant = await storage.getProductVariantByShopifyId(variant.id);
-                    if (!existingVariant) {
-                      if (!localProduct) {
-                        continue;
-                      }
-                      // Create product variant record in local database
-                      const createdVariant = await storage.createProductVariant({
-                        productId: localProduct.id, // Use local UUID as foreign key
-                        shopifyVariantId: variant.id,
-                        odooVariantId: `temp_${variant.id}`, // Will be updated when synced to Odoo
-                        title: variant.title,
-                        sku: variant.sku || `SHOPIFY_${variant.id}`,
-                        barcode: variant.barcode || null,
-                        price: parseFloat(variant.price || '0').toString(),
-                        compareAtPrice: variant.compare_at_price ? parseFloat(variant.compare_at_price).toString() : null,
-                        weight: variant.weight ? variant.weight.toString() : '0',
-                        weightUnit: variant.weight_unit || 'kg',
-                        inventoryQuantity: variant.inventory_quantity || 0,
-                        inventoryPolicy: variant.inventory_policy || 'deny',
-                        fulfillmentService: variant.fulfillment_service || 'manual',
-                        inventoryManagement: variant.inventory_management || null,
-                        requiresShipping: variant.requires_shipping || true,
-                        taxable: variant.taxable || true,
-                        position: variant.position || 1,
-                      });
-                      // Store variant attributes (color, size, weight)
-                      await this.storeVariantAttributes(variant, createdVariant.id);
-                    }
-                  } catch (error) {
-                    console.error(`❌ Failed to store variant ${variant.id}:`, error);
-                  }
-                }
-              }
+              // if (product.variants && product.variants.length > 0) {
+              //   for (const variant of product.variants) {
+              //     try {
+              //       // Check if variant already exists in local database
+              //       const existingVariant = await storage.getProductVariantByShopifyId(variant.id);
+              //       if (!existingVariant) {
+              //         if (!localProduct) {
+              //           continue;
+              //         }
+              //         // Create product variant record in local database
+              //         const createdVariant = await storage.createProductVariant({
+              //           productId: localProduct.id, // Use local UUID as foreign key
+              //           shopifyVariantId: variant.id,
+              //           odooVariantId: `temp_${variant.id}`, // Will be updated when synced to Odoo
+              //           title: variant.title,
+              //           sku: variant.sku || `SHOPIFY_${variant.id}`,
+              //           barcode: variant.barcode || null,
+              //           price: parseFloat(variant.price || '0').toString(),
+              //           compareAtPrice: variant.compare_at_price ? parseFloat(variant.compare_at_price).toString() : null,
+              //           weight: variant.weight ? variant.weight.toString() : '0',
+              //           weightUnit: variant.weight_unit || 'kg',
+              //           inventoryQuantity: variant.inventory_quantity || 0,
+              //           inventoryPolicy: variant.inventory_policy || 'deny',
+              //           fulfillmentService: variant.fulfillment_service || 'manual',
+              //           inventoryManagement: variant.inventory_management || null,
+              //           requiresShipping: variant.requires_shipping || true,
+              //           taxable: variant.taxable || true,
+              //           position: variant.position || 1,
+              //         });
+              //         // Store variant attributes (color, size, weight)
+              //         await this.storeVariantAttributes(variant, createdVariant.id);
+              //       }
+              //     } catch (error) {
+              //       console.error(`Failed to store variant ${variant.id}:`, error);
+              //     }
+              //   }
+              // }
 
               // 2. Store product images in local database
-              if (product.images && product.images.length > 0) {
-                for (const image of product.images) {
-                  try {
-                    if (!localProduct) {
-                      continue;
-                    }
-                    // Check if image already exists in local database
-                    const existingImages = await storage.getProductImageByShopifyId(image.id);
-                    const imageExists = !!existingImages;
-                    if (!imageExists) {
-                      // Store image metadata in local database
-                      const localImage = await storage.createProductImage({
-                        productId: localProduct.id, 
-                        src: image.src,
-                        shopifyImageId: image.id,
-                        altText: image.alt || product.title,
-                        position: image.position || 1,
-                        width: image.width,
-                        height: image.height,
-                      });
-                      // Upload image to Odoo if we have a valid Odoo product ID
-                      if (odooProduct && typeof odooProduct === 'object' && odooProduct.id) {
-                        try {
-                          // Check if image already exists in Odoo
-                          const existingOdooImage = await odooService.getProductImageByShopifyId(image.id);
-                          
-                          if (!existingOdooImage) {
-                            // Get template ID - if odooProduct is variant, use product_tmpl_id, otherwise use id
-                            let templateId: number;
-                            if ('product_tmpl_id' in odooProduct) {
-                              // odooProduct is a variant (product.product)
-                              templateId = odooProduct.product_tmpl_id;
-                            } else {
-                              // odooProduct is a template (product.template)
-                              templateId = parseInt(odooProduct.id);
-                            }
-                            // Upload image directly to product template
-                            const uploadResult = await odooService.uploadImageToProductTemplate(
-                              image.src,
-                              templateId,
-                              `${product.title}_${image.position || 1}.jpg`
-                            );
-                            
-                            if (uploadResult.success) {
-                              console.log(`✅ Image uploaded directly to product template: ${templateId}`);
-                              
-                              // Update local image record with template ID
-                              await storage.updateProductImage(localImage.id, {
-                                odooImageId: templateId.toString()
-                              });
-                            } else {
-                              console.error(`❌ Failed to upload image to template: ${uploadResult.message}`);
-                            }
-                          } else {
-                            // Update local image record with existing Odoo image ID
-                            await storage.updateProductImage(localImage.id, {
-                              odooImageId: existingOdooImage.id.toString()
-                            });
-                          }
-                        } catch (uploadError) {
-                          console.error(`❌ Failed to upload image to Odoo: ${image.src}`, uploadError);
-                          // Continue with other images even if one fails
-                        }
-                      } else {
-                        console.log(`❌ No valid Odoo product ID found for image upload: ${image.src}`);
-                      }
-                    } else {
-                      // Check if we need to upload to Odoo (if not already uploaded)
-                      try {
-                          // Get template ID - if odooProduct is variant, use product_tmpl_id, otherwise use id
-                          let templateId: number;
-                          if ('product_tmpl_id' in odooProduct) {
-                            // odooProduct is a variant (product.product)
-                            templateId = odooProduct.product_tmpl_id;
-                          } else {
-                            // odooProduct is a template (product.template)
-                            templateId = parseInt(odooProduct.id);
-                          }
-                          // Upload existing image directly to product template
-                          const uploadResult = await odooService.uploadImageToProductTemplate(
-                            image.src,
-                            templateId,
-                            `${product.title}_${image.position || 1}.jpg`
-                          );
-                          
-                          if (uploadResult.success) {
-                            console.log(`✅ Existing image uploaded directly to product template: ${templateId}`);
-                            
-                            // Update local image record with template ID
-                            await storage.updateProductImage(imageExists.id, {
-                              odooImageId: templateId.toString()
-                            });
-                          } else {
-                            console.error(`❌ Failed to upload existing image to template: ${uploadResult.message}`);
-                          }
-                        } catch (uploadError) {
-                          console.error(`❌ Failed to upload existing image to Odoo: ${image.src}`, uploadError);
-                        }
-                    }
-                  } catch (error) {
-                    console.log(`❌ Failed to store image ${image.src}:`, error);
-                  }
-                }
-              }
+              // if (product.images && product.images.length > 0) {
+              //   for (const image of product.images) {
+              //     try {
+              //       if (!localProduct) {
+              //         continue;
+              //       }
 
-              // 3. Store product categories in local database
-              if (product.product_type) {
-                try {
-                  // Check if category exists
-                  const existingCategories = await storage.getProductCategories();
-                  let category = existingCategories.find(cat => cat.name === product.product_type);
+              //       // Check if image already exists in local database
+              //       const existingImages = await storage.getProductImageByShopifyId(image.id);
+              //       const imageExists = !!existingImages;
+
+              //       if (!imageExists) {
+              //         // Store image metadata in local database
+              //         const localImage = await storage.createProductImage({
+              //           productId: localProduct.id,
+              //           src: image.src,
+              //           shopifyImageId: image.id,
+              //           altText: image.alt || product.title,
+              //           position: image.position || 1,
+              //           width: image.width,
+              //           height: image.height,
+              //         });
+
+              //         // Process new image for Odoo sync
+              //         await this.processNewImage(localImage, odooProduct, image, product);
+              //       } else {
+              //         // Process existing image for Odoo sync
+              //         await this.processExistingImage(localProduct, odooProduct, image, product);
+              //       }
+              //     } catch (error) {
+              //       console.log(`Failed to store image ${image.src}:`, error);
+              //     }
+              //   }
+              // }
+
+              // // 3. Store product categories in local database
+              // if (product.product_type) {
+              //   try {
+              //     // Check if category exists
+              //     const existingCategories = await storage.getProductCategories();
+              //     let category = existingCategories.find(cat => cat.name === product.product_type);
                   
-                  if (!category) {
-                    // Create new category
-                    category = await storage.createProductCategory({
-                      name: product.product_type,
-                      description: `Category for ${product.product_type}`,
-                    });
-                    console.log(`📂 Created category: ${product.product_type}`);
-                  }
+              //     if (!category) {
+              //       // Create new category
+              //       category = await storage.createProductCategory({
+              //         name: product.product_type,
+              //         description: `Category for ${product.product_type}`,
+              //       });
+              //     }
 
-                  // Assign product to category using local UUID
-                  if (localProduct) {
-                    const existingAssignments = await storage.getProductCategoryAssignments(localProduct.id);
-                    const assignmentExists = existingAssignments.find(assign => assign.categoryId === category.id);
+              //     // Assign product to category using local UUID
+              //     if (localProduct) {
+              //       const existingAssignments = await storage.getProductCategoryAssignments(localProduct.id);
+              //       const assignmentExists = existingAssignments.find(assign => assign.categoryId === category.id);
                     
-                    if (!assignmentExists) {
-                      await storage.createProductCategoryAssignment({
-                        productId: localProduct.id, // Use local UUID as foreign key
-                        categoryId: category.id,
-                      });
-                      console.log(`📂 Assigned product to category: ${product.product_type}`);
-                    }
-                  } else {
-                    console.error(`❌ Local product not found for Shopify ID: ${product.id}`);
-                  }
-                } catch (error) {
-                  console.error(`❌ Failed to store category for product ${product.id}:`, error);
-                }
-              }
+              //       if (!assignmentExists) {
+              //         await storage.createProductCategoryAssignment({
+              //           productId: localProduct.id, // Use local UUID as foreign key
+              //           categoryId: category.id,
+              //         });
+              //         console.log(`Assigned product to category: ${product.product_type}`);
+              //       }
+              //     } else {
+              //       console.error(`Local product not found for Shopify ID: ${product.id}`);
+              //     }
+              //   } catch (error) {
+              //     console.error(`Failed to store category for product ${product.id}:`, error);
+              //   }
+              // }
             }
 
             await this.createLog(operation.id, 'products', product.id, 'update', 'success', null, product, odooProduct);
@@ -1115,10 +1066,158 @@ class SyncService {
   }
 
   /**
+   * function to get template ID from Odoo product object
+   */
+  private getTemplateIdFromOdooProduct(odooProduct: any): number {
+    if ('product_tmpl_id' in odooProduct) {
+      // odooProduct is a variant (product.product)
+      return odooProduct.product_tmpl_id;
+    } else {
+      // odooProduct is a template (product.template)
+      return parseInt(odooProduct.id);
+    }
+  }
+
+  /**
+   * Download image from URL and convert to base64
+   */
+  private async downloadImageToBase64(imageUrl: string): Promise<string> {
+    const imageResponse = await fetch(imageUrl);
+    if (!imageResponse.ok) {
+      throw new Error(`Failed to download image: ${imageResponse.status}`);
+    }
+    const imageBuffer = await imageResponse.arrayBuffer();
+    return Buffer.from(imageBuffer).toString('base64');
+  }
+
+  /**
+   * Create product.image data object
+   */
+  private createProductImageData(templateId: number, productTitle: string, image: any): any {
+    return {
+      product_tmpl_id: templateId,
+      name: `${productTitle}_${image.position || 1}`,
+      sequence: image.position || 1,
+      image_1920: image.imageBase64, // Actual image data for display
+      x_shopify_image_id: image.id,
+      x_shopify_position: image.position,
+      x_shopify_width: image.width,
+      x_shopify_height: image.height,
+    };
+  }
+
+  /**
+   * Upload image directly to product template using base64 data
+   */
+  private async uploadImageToProductTemplate(imageBase64: string, templateId: number): Promise<any> {
+    return await odooService.uploadImageToProductTemplate(imageBase64, templateId);
+  }
+
+  /**
+   * Process new image for sync
+   */
+  private async processNewImage(localProduct: any, odooProduct: any, image: any, product: any): Promise<void> {
+    if (!odooProduct || typeof odooProduct !== 'object' || !odooProduct.id) {
+      return;
+    }
+    const templateId = this.getTemplateIdFromOdooProduct(odooProduct);
+    try {
+      const existingOdooImage = await odooService.getProductImageByShopifyId(image.id);
+      if (!existingOdooImage) {
+        try {
+          // Download image and create product.image with actual image data
+          const imageBase64 = await this.downloadImageToBase64(image.src);
+          const imageData = this.createProductImageData(templateId, product.title, { ...image, imageBase64 });
+
+          const createdImage = await odooService.createProductImage(imageData);
+
+          // Update local image record with Odoo image ID
+          await storage.updateProductImage(localProduct.id, {
+            odooImageId: createdImage.toString()
+          });
+
+          // Set first image as main product image using base64
+          if (image.position === 1) {
+            await this.uploadImageToProductTemplate(imageBase64, templateId);
+          }
+
+        } catch (createError) {
+          console.error(`Failed to create product.image with image data:`, createError);
+        }
+      } else {
+        // Image already exists in Odoo - create new product.image record for current template
+        const currentTemplateId = this.getTemplateIdFromOdooProduct(odooProduct);
+
+        // Check if current product template already has this image
+        const templateImages = await odooService.getProductImages(currentTemplateId.toString());
+        const hasImage = templateImages?.some(img => img.x_shopify_image_id === image.id);
+
+        if (!hasImage) {
+          try {
+            // Download image and create new product.image record
+            const imageBase64 = await this.downloadImageToBase64(image.src);
+            const imageData = this.createProductImageData(currentTemplateId, product.title, { ...image, imageBase64 });
+
+            const newImage = await odooService.createProductImage(imageData);
+            // Update local record with new Odoo image ID
+            await storage.updateProductImage(localProduct.id, {
+              odooImageId: newImage.toString()
+            });
+
+            // Set first image as main product image for this template using base64
+            if (image.position === 1) {
+              await this.uploadImageToProductTemplate(imageBase64, currentTemplateId);
+            }
+
+          } catch (createError) {
+            console.error(`Failed to create new product.image for template:`, createError);
+          }
+        } else {
+          // Find existing image for this template
+          const existingTemplateImage = templateImages?.find(img => img.x_shopify_image_id === image.id);
+          if (existingTemplateImage) {
+            await storage.updateProductImage(localProduct.id, {
+              odooImageId: existingTemplateImage.id.toString()
+            });
+          }
+        }
+      }
+    } catch (uploadError) {
+      console.error(` Failed to upload image to Odoo: ${image.src}`, uploadError);
+    }
+  }
+
+  /**
+   * Process existing image for sync
+   */
+  private async processExistingImage(localProduct: any, odooProduct: any, image: any, product: any): Promise<void> {
+    try {
+      const templateId = this.getTemplateIdFromOdooProduct(odooProduct);
+
+      // Download image to base64 first, then upload to product template
+      const imageBase64 = await this.downloadImageToBase64(image.src);
+      const uploadResult = await this.uploadImageToProductTemplate(imageBase64, templateId);
+
+      if (uploadResult.success) {
+        // Update local image record with template ID
+        const localImageRecord = await storage.getProductImageByShopifyId(image.id);
+        if (localImageRecord) {
+          await storage.updateProductImage(localImageRecord.id, {
+            odooImageId: templateId.toString()
+          });
+        }
+      } else {
+        console.error(`Failed to upload existing image to template: ${uploadResult.message}`);
+      }
+    } catch (uploadError) {
+      console.error(`Failed to upload existing image to Odoo: ${image.src}`, uploadError);
+    }
+  }
+
+  /**
    * Store variant attributes (color, size, weight) in local database
    */
   private async storeVariantAttributes(variant: any, localVariantId: string): Promise<void> {
-    console.log('VARIANT', variant);
     const attributes = [
       { name: 'Color', value: variant.option1 },
       { name: 'Size', value: variant.option2 },
@@ -1153,10 +1252,13 @@ class SyncService {
               value: attr.value,
               position: 1,
             });
-            console.log(`🏷️ Stored attribute: ${attr.name} = ${attr.value} for variant ${localVariantId}`);
+            // Only log for variant-specific attributes (not system attributes)
+            if (!['Weight', 'Inventory Quantity', 'Inventory Policy', 'Fulfillment Service', 'Inventory Management', 'Requires Shipping', 'Taxable', 'Position', 'Created At', 'Updated At', 'Weight Unit'].includes(attr.name)) {
+              console.log(`Stored attribute: ${attr.name} = ${attr.value} for variant ${localVariantId}`);
+            }
           }
         } catch (error) {
-          console.error(`❌ Failed to store attribute ${attr.name} for variant ${localVariantId}:`, error);
+          console.error(`Failed to store attribute ${attr.name} for variant ${localVariantId}:`, error);
         }
       }
     }
@@ -1166,90 +1268,101 @@ class SyncService {
    * Create product attributes in Odoo based on Shopify product options
    */
   private async createProductAttributesInOdoo(product: any, odooProduct: any): Promise<void> {
-    try {
-      
-      console.log('odooProduct', odooProduct);
-      // Get template ID
-      let templateId: number;
-      if ('product_tmpl_id' in odooProduct) {
-        templateId = odooProduct.product_tmpl_id;
-      } else {
-        templateId = parseInt(odooProduct.id);
-      }
+  try {
+    // 1. Lấy template ID
+    const templateId = Number(odooProduct.product_tmpl_id ?? odooProduct.id);
 
-      // Extract unique options from variants
-      const options = {
-        option1: new Set<string>(),
-        option2: new Set<string>(),
-        option3: new Set<string>()
-      };
+    // 2. Extract unique, non-empty options
+    const optionSets = {
+      option1: new Set<string>(),
+      option2: new Set<string>(),
+      option3: new Set<string>(),
+    };
 
-      product.variants.forEach((variant: any) => {
-        if (variant.option1) options.option1.add(variant.option1);
-        if (variant.option2) options.option2.add(variant.option2);
-        if (variant.option3) options.option3.add(variant.option3);
-      });
+    product.variants.forEach((variant: any) => {
+      if (variant.option1?.trim()) optionSets.option1.add(variant.option1.trim());
+      if (variant.option2?.trim()) optionSets.option2.add(variant.option2.trim());
+      if (variant.option3?.trim()) optionSets.option3.add(variant.option3.trim());
+    });
 
-      // Mapping Shopify options to Odoo
-      const optionMappings = [
-        { key: 'option1', odooName: 'Color', sequence: 1 },
-        { key: 'option2', odooName: 'Size', sequence: 2 },
-        { key: 'option3', odooName: 'Material', sequence: 3 }
-      ];
+    // 3. Mapping Shopify options -> Odoo
+    const optionMappings = [
+      { key: 'option1', odooName: 'color', sequence: 1 },
+      { key: 'option2', odooName: 'size', sequence: 2 },
+      { key: 'option3', odooName: 'material', sequence: 3 },
+    ];
 
-      for (const mapping of optionMappings) {
-        const values = Array.from(options[mapping.key as keyof typeof options]);
+    for (const mapping of optionMappings) {
+      const values = Array.from(optionSets[mapping.key as keyof typeof optionSets]);
+      if (values.length === 0) continue;
 
-        if (values.length > 0) {
+      // 4. Get or create attribute
+      let attribute = await this.getOrCreateAttribute(mapping.odooName, mapping.sequence);
 
-          // 1. Create or get attribute
-          let attribute = await odooService.getProductAttributeByName(mapping.odooName);
-          if (!attribute) {
-            attribute = await odooService.createProductAttribute({
-              name: mapping.odooName,
-              create_variant: 'always',
-              display_type: 'radio',
-              sequence: mapping.sequence
-            });
-          }
+      // 5. Get or create all attribute values in batch (concurrent)
+      const attributeValueIds = await Promise.all(
+        values.map((value, idx) => this.getOrCreateAttributeValue(Number(attribute.id), value, idx + 1))
+      );
 
-          // 2. Create attribute values
-          const attributeValueIds: number[] = [];
-          for (const value of values) {
-            let attributeValue = await odooService.getProductAttributeValueByName(parseInt(attribute.id), value);
-            if (!attributeValue) {
-              attributeValue = await odooService.createProductAttributeValue({
-                name: value,
-                attribute_id: parseInt(attribute.id),
-                sequence: attributeValueIds.length + 1
-              });
-              console.log(`✅ Created attribute value: ${value} (ID: ${attributeValue.id})`);
-            } else {
-              console.log(`📦 Attribute value already exists: ${value} (ID: ${attributeValue.id})`);
-            }
-            attributeValueIds.push(parseInt(attributeValue.id));
-          }
-
-          // 3. Create or update attribute line for template
-          let attributeLine = await odooService.getProductTemplateAttributeLine(templateId, parseInt(attribute.id));
-          if (!attributeLine) {
-            // Create attribute line with proper value_ids format
-            const valueIdsCommand = attributeValueIds.length > 0 ? [[6, 0, attributeValueIds]] : [];
-            attributeLine = await odooService.createProductTemplateAttributeLine({
-              product_tmpl_id: templateId,
-              attribute_id: parseInt(attribute.id),
-              value_ids: valueIdsCommand
-            });
-            console.log(`✅ Created attribute line for template ${templateId} with attribute ${mapping.odooName} and ${attributeValueIds.length} values`);
-          } else {
-            console.log(`📦 Attribute line already exists for template ${templateId} with attribute ${mapping.odooName}`);
-          }
-        }
-      }
-    } catch (error) {
-      console.error(error);
+      // 6. Create or update template attribute line
+      await this.updateTemplateAttributeLine(templateId, Number(attribute.id), attributeValueIds);
     }
+  } catch (error) {
+    console.error('Failed to create product attributes in Odoo:', error);
   }
+}
+
+// ----------------- Helper functions -----------------
+
+private async getOrCreateAttribute(name: string, sequence: number) {
+  let attribute = await odooService.getProductAttributeByName(name);
+  if (!attribute) {
+    attribute = await odooService.createProductAttribute({
+      name,
+      create_variant: 'always',
+      display_type: 'radio',
+      sequence,
+    });
+    console.log(`Created attribute: ${name} (ID: ${attribute.id})`);
+  }
+  return attribute;
+}
+
+private async getOrCreateAttributeValue(attributeId: number, value: string, sequence: number) {
+  let attributeValue = await odooService.getProductAttributeValueByName(Number(attributeId), value);
+  if (!attributeValue) {
+    attributeValue = await odooService.createProductAttributeValue({
+      name: value,
+      attribute_id: Number(attributeId),
+      sequence,
+    });
+    console.log(`Created attribute value: ${value} for attribute ID ${attributeId}`);
+  }
+  return Number(attributeValue.id);
+}
+
+private async updateTemplateAttributeLine(templateId: number, attributeId: number, valueIds: number[]) {
+  let attributeLine = await odooService.getProductTemplateAttributeLine(templateId, attributeId);
+  const uniqueValueIds = Array.from(new Set(valueIds));
+  const valueIdsCommand = uniqueValueIds.length > 0 ? [[6, 0, uniqueValueIds]] : [];
+
+  if (!attributeLine) {
+    attributeLine = await odooService.createProductTemplateAttributeLine({
+      product_tmpl_id: templateId,
+      attribute_id: attributeId,
+      value_ids: valueIdsCommand,
+    });
+    console.log(`Created attribute line for template ${templateId}, attribute ${attributeId}`);
+  } else {
+    await odooService.updateProductTemplateAttributeLine(attributeLine.id, {
+      value_ids: valueIdsCommand,
+    });
+    console.log(
+      `Updated attribute line for template ${templateId}, attribute ${attributeId}, total ${uniqueValueIds.length} values`
+    );
+  }
+}
+
 }
 
 export const syncService = new SyncService();
